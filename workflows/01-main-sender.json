@@ -1,0 +1,645 @@
+{
+  "name": "01 - Cold Email Main Sender (First + Follow-up 1 + Follow-up 2)",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveExecutionProgress": true,
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "11111111-1111-1111-1111-111111111111",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [-1600, 0]
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            { "name": "sheetId",       "value": "PUT_YOUR_GOOGLE_SHEET_ID_HERE" },
+            { "name": "sheetName",     "value": "Leads" },
+            { "name": "timezone",      "value": "America/Los_Angeles" },
+            { "name": "account1Email", "value": "gmail1@gmail.com" },
+            { "name": "account2Email", "value": "gmail2@gmail.com" },
+            { "name": "account3Email", "value": "gmail3@gmail.com" },
+            { "name": "account4Email", "value": "gmail4@gmail.com" },
+            { "name": "account5Email", "value": "gmail5@gmail.com" },
+            { "name": "senderName",    "value": "Arush from Acme" },
+            { "name": "replyTo",       "value": "arush@acme.com" }
+          ],
+          "number": [
+            { "name": "dailyCap",      "value": 30 },
+            { "name": "businessStart", "value": 9  },
+            { "name": "businessEnd",   "value": 17 }
+          ]
+        },
+        "options": {}
+      },
+      "id": "22222222-2222-2222-2222-222222222222",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [-1380, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "// === Business Hours Gate ===\n// Pass items through only if current time falls within configured\n// business hours (Mon-Fri, businessStart..businessEnd) in the\n// configured timezone. Otherwise emit nothing and short-circuit the run.\n\nconst cfg = $input.first().json;\nconst tz = cfg.timezone || 'UTC';\nconst start = Number(cfg.businessStart ?? 9);\nconst end   = Number(cfg.businessEnd   ?? 17);\n\nconst nowParts = new Intl.DateTimeFormat('en-US', {\n  timeZone: tz,\n  hour: 'numeric', hour12: false,\n  weekday: 'short'\n}).formatToParts(new Date());\n\nconst hour    = Number(nowParts.find(p => p.type === 'hour').value);\nconst weekday = nowParts.find(p => p.type === 'weekday').value; // Mon..Sun\nconst isWeekday = ['Mon','Tue','Wed','Thu','Fri'].includes(weekday);\nconst inWindow  = hour >= start && hour < end;\n\nif (!isWeekday || !inWindow) {\n  console.log(`[gate] outside business hours (tz=${tz} weekday=${weekday} hour=${hour})`);\n  return [];\n}\nreturn [{ json: cfg }];\n"
+      },
+      "id": "33333333-3333-3333-3333-333333333333",
+      "name": "Business Hours Gate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-1160, 0]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $node[\"Config\"].json.sheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "={{ $node[\"Config\"].json.sheetName }}"
+        },
+        "options": {
+          "returnAllMatches": true
+        }
+      },
+      "id": "44444444-4444-4444-4444-444444444444",
+      "name": "Read Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [-940, 0],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GS_CRED_ID",
+          "name": "Google Sheets - Cold Email"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500
+    },
+    {
+      "parameters": {
+        "jsCode": "// === Dedupe + Validate ===\n// 1. Email regex validation.\n// 2. First occurrence of an (lowercased) email -> Duplicate Status = Unique.\n//    Subsequent occurrences -> Duplicate Status = Duplicate.\n// 3. Emit one item per row. Each item carries:\n//      - row: the original row data\n//      - newDuplicateStatus: what the cell SHOULD say\n//      - duplicateChanged: whether sheet update is needed\n//      - emailValid: bool\n\nconst EMAIL_RE = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\nconst seen = new Map();\nconst out  = [];\n\nfor (const item of $input.all()) {\n  const row = { ...item.json };\n  const emailRaw = (row['Email'] || '').toString().trim();\n  const emailKey = emailRaw.toLowerCase();\n  const valid    = EMAIL_RE.test(emailRaw);\n\n  let status = 'Unique';\n  if (!valid) {\n    status = ''; // leave blank; we'll skip it via emailValid flag\n  } else if (seen.has(emailKey)) {\n    status = 'Duplicate';\n  } else {\n    seen.set(emailKey, true);\n  }\n\n  const current = (row['Duplicate Status'] || '').toString().trim();\n  const changed = valid && current !== status;\n\n  out.push({\n    json: {\n      row,\n      emailValid: valid,\n      newDuplicateStatus: status,\n      duplicateChanged: changed\n    }\n  });\n}\nreturn out;\n"
+      },
+      "id": "55555555-5555-5555-5555-555555555555",
+      "name": "Dedupe + Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-720, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose" },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.duplicateChanged }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "true", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "66666666-6666-6666-6666-666666666666",
+      "name": "IF duplicate flag changed",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [-500, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Shape items for sheet update of Duplicate Status only.\nreturn $input.all().map(item => ({\n  json: {\n    'Email': item.json.row['Email'],\n    'Duplicate Status': item.json.newDuplicateStatus\n  }\n}));\n"
+      },
+      "id": "77777777-7777-7777-7777-777777777777",
+      "name": "Shape Duplicate Update",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-280, -160]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $node[\"Config\"].json.sheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "={{ $node[\"Config\"].json.sheetName }}"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": ["Email"],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "88888888-8888-8888-8888-888888888888",
+      "name": "Update Duplicates in Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [-60, -160],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GS_CRED_ID",
+          "name": "Google Sheets - Cold Email"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500,
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// === Build Queues ===\n// Decide which stage each row is in: 'first' | 'fu1' | 'fu2' | drop.\n// Emits one item per ROW that needs sending, with:\n//   row, stage, emailValid (already true here)\n\nconst now       = Date.now();\nconst TWO_DAYS  = 2 * 24 * 60 * 60 * 1000;\nconst THREE_DAYS= 3 * 24 * 60 * 60 * 1000;\n\nconst out = [];\nfor (const item of $input.all()) {\n  const r = item.json.row;\n  if (!item.json.emailValid)                               continue;\n  if (item.json.newDuplicateStatus === 'Duplicate')        continue;\n  if ((r['Reply Status']     || '') === 'Replied')         continue;\n  if ((r['Bounce Status']    || '') === 'Bounced')         continue;\n  if ((r['Email Status']     || '') === 'Failed')          continue;\n\n  const emailStatus = (r['Email Status']        || '').trim();\n  const fu1Status   = (r['Follow Up 1 Status']  || '').trim();\n  const fu2Status   = (r['Follow Up 2 Status']  || '').trim();\n  const firstSent   = r['First Email Sent Date'] ? new Date(r['First Email Sent Date']).getTime() : 0;\n  const fu1Sent     = r['Follow Up 1 Date']      ? new Date(r['Follow Up 1 Date']).getTime()      : 0;\n\n  let stage = null;\n  if (!emailStatus) {\n    stage = 'first';\n  } else if (emailStatus === 'Sent' && !fu1Status && firstSent && (now - firstSent) >= TWO_DAYS) {\n    stage = 'fu1';\n  } else if (fu1Status === 'Sent' && !fu2Status && fu1Sent && (now - fu1Sent) >= THREE_DAYS) {\n    stage = 'fu2';\n  }\n  if (!stage) continue;\n\n  out.push({\n    json: {\n      row: r,\n      stage,\n      assignedAccount: (r['Assigned Account'] || '').toLowerCase().trim()\n    }\n  });\n}\nreturn out;\n"
+      },
+      "id": "99999999-9999-9999-9999-999999999999",
+      "name": "Build Queues",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-60, 100]
+    },
+    {
+      "parameters": {
+        "jsCode": "// === Account Allocator ===\n// - Enforces a per-account daily cap.\n// - For stage='first' rows with no assigned account, picks the\n//   least-loaded account that still has cap remaining (random tie break).\n// - For stage='fu1'|'fu2' rows, keeps the existing assignedAccount.\n// - Drops items that would exceed the cap (they will retry next run).\n\nconst cfg = $node['Config'].json;\nconst DAILY_CAP = Number(cfg.dailyCap ?? 30);\nconst accounts = [\n  cfg.account1Email, cfg.account2Email, cfg.account3Email,\n  cfg.account4Email, cfg.account5Email\n].map(a => (a || '').toLowerCase().trim()).filter(Boolean);\n\n// Compute today's send count per account from the source sheet.\n// We pull every row of the sheet via the upstream Read Sheet node\n// using $items() so we see ALL leads, not just the queued items.\nconst rowItems = $items('Read Sheet').map(i => i.json);\n\nconst today = new Date();\nconst sameDay = (iso) => {\n  if (!iso) return false;\n  const d = new Date(iso);\n  return d.getUTCFullYear()===today.getUTCFullYear()\n      && d.getUTCMonth()===today.getUTCMonth()\n      && d.getUTCDate()===today.getUTCDate();\n};\n\nconst sentToday = Object.fromEntries(accounts.map(a => [a, 0]));\nfor (const r of rowItems) {\n  const acct = (r['Assigned Account'] || '').toLowerCase().trim();\n  if (!acct || !(acct in sentToday)) continue;\n  if (sameDay(r['First Email Sent Date'])) sentToday[acct]++;\n  if (sameDay(r['Follow Up 1 Date']))      sentToday[acct]++;\n  if (sameDay(r['Follow Up 2 Date']))      sentToday[acct]++;\n}\n\nfunction pickAccount() {\n  // Eligible = accounts under the cap.\n  const eligible = accounts.filter(a => sentToday[a] < DAILY_CAP);\n  if (eligible.length === 0) return null;\n  // Lowest count first; randomize among ties.\n  const min = Math.min(...eligible.map(a => sentToday[a]));\n  const tied = eligible.filter(a => sentToday[a] === min);\n  return tied[Math.floor(Math.random() * tied.length)];\n}\n\nconst out = [];\nfor (const item of $input.all()) {\n  const data = { ...item.json };\n  let acct = data.assignedAccount;\n\n  if (data.stage === 'first') {\n    if (!acct || !accounts.includes(acct)) {\n      acct = pickAccount();\n      if (!acct) continue; // all accounts capped\n    } else if (sentToday[acct] >= DAILY_CAP) {\n      continue;\n    }\n  } else {\n    // FU stage: must reuse existing account.\n    if (!acct || !accounts.includes(acct)) {\n      // Defensive: fall back to allocator if column was wiped.\n      acct = pickAccount();\n      if (!acct) continue;\n    } else if (sentToday[acct] >= DAILY_CAP) {\n      continue;\n    }\n  }\n\n  sentToday[acct]++;\n  data.assignedAccount = acct;\n  out.push({ json: data });\n}\nreturn out;\n"
+      },
+      "id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      "name": "Account Allocator",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [220, 100]
+    },
+    {
+      "parameters": {
+        "jsCode": "// === Randomize Order ===\n// Fisher-Yates shuffle so accounts and stages interleave naturally,\n// instead of one Gmail account sending 30 in a row.\nconst arr = $input.all().slice();\nfor (let i = arr.length - 1; i > 0; i--) {\n  const j = Math.floor(Math.random() * (i + 1));\n  [arr[i], arr[j]] = [arr[j], arr[i]];\n}\nreturn arr;\n"
+      },
+      "id": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "name": "Randomize Order",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 100]
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "cccccccc-cccc-cccc-cccc-cccccccccccc",
+      "name": "Send One At A Time",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [660, 100]
+    },
+    {
+      "parameters": {
+        "jsCode": "// === Prepare Email Content ===\n// Builds subject + body per stage, fills placeholders, extracts threadId\n// from Notes for follow-ups so they land in the same Gmail thread.\n\nconst cfg = $node['Config'].json;\nconst data = $input.first().json;\nconst row  = data.row || {};\nconst stage = data.stage;\nconst company = (row['Company Name'] || '').trim();\nconst firstName = company.split(/\\s+/)[0] || 'team';\nconst senderName = cfg.senderName || 'Arush';\n\n// ---- TEMPLATES (edit copy here) -----------------------------------------\nconst firstEmail = {\n  subject: `Quick question about {{Company}}`,\n  body:\n`Hi {{FirstName}} team,\n\nI help companies like {{Company}} cut their outbound cost-per-meeting\nby 40%+ without hiring SDRs. Took a look at what you're doing - there\nare a couple of things I think we could move the needle on.\n\nWorth a 15-min look this week?\n\n- {{SenderName}}\n\nP.S. If you'd rather I stop reaching out, just reply STOP and I'll\nremove you from my list.`\n};\n\nconst followUp1 = {\n  subject: `Re: Quick question about {{Company}}`,\n  body:\n`Hi {{FirstName}} team,\n\nBumping this - I know inboxes are noisy.\n\nIf outbound is on your roadmap for the next quarter, a 15-min call is\nprobably worth it. Happy to share a 1-page teardown of your current\nfunnel either way.\n\n- {{SenderName}}`\n};\n\nconst followUp2 = {\n  subject: `Re: Quick question about {{Company}}`,\n  body:\n`Hi {{FirstName}} team,\n\nLast note from me - I don't want to clutter your inbox.\n\nIf now isn't the right time, totally fair. Just reply with a number\n1-3 and I'll know how to handle this:\n\n  1  Interested, send a calendar link\n  2  Not now - circle back in Q3\n  3  Not interested - remove me\n\n- {{SenderName}}`\n};\n// -------------------------------------------------------------------------\n\nconst tpl = stage === 'first' ? firstEmail\n          : stage === 'fu1'   ? followUp1\n          : stage === 'fu2'   ? followUp2\n          : null;\nif (!tpl) { return []; }\n\nconst fill = (s) => s\n  .replaceAll('{{Company}}',   company)\n  .replaceAll('{{FirstName}}', firstName)\n  .replaceAll('{{SenderName}}',senderName);\n\n// Pull threadId from Notes (\"tid:<id> | ...\") if it exists.\nlet threadId = '';\nconst notes = (row['Notes'] || '').toString();\nconst m = notes.match(/(?:^|\\W)tid:([\\w-]+)/);\nif (m) threadId = m[1];\n\nreturn [{\n  json: {\n    ...data,\n    email: row['Email'],\n    subject: fill(tpl.subject),\n    body:    fill(tpl.body),\n    threadId,\n    company,\n    firstName,\n    senderName\n  }\n}];\n"
+      },
+      "id": "dddddddd-dddd-dddd-dddd-dddddddddddd",
+      "name": "Prepare Email Content",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [880, 100]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": { "caseSensitive": false, "leftValue": "", "typeValidation": "loose" },
+                "conditions": [
+                  { "leftValue": "={{ $json.assignedAccount }}", "rightValue": "={{ $node[\"Config\"].json.account1Email }}", "operator": { "type": "string", "operation": "equals" } }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "gmail1"
+            },
+            {
+              "conditions": {
+                "options": { "caseSensitive": false, "leftValue": "", "typeValidation": "loose" },
+                "conditions": [
+                  { "leftValue": "={{ $json.assignedAccount }}", "rightValue": "={{ $node[\"Config\"].json.account2Email }}", "operator": { "type": "string", "operation": "equals" } }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "gmail2"
+            },
+            {
+              "conditions": {
+                "options": { "caseSensitive": false, "leftValue": "", "typeValidation": "loose" },
+                "conditions": [
+                  { "leftValue": "={{ $json.assignedAccount }}", "rightValue": "={{ $node[\"Config\"].json.account3Email }}", "operator": { "type": "string", "operation": "equals" } }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "gmail3"
+            },
+            {
+              "conditions": {
+                "options": { "caseSensitive": false, "leftValue": "", "typeValidation": "loose" },
+                "conditions": [
+                  { "leftValue": "={{ $json.assignedAccount }}", "rightValue": "={{ $node[\"Config\"].json.account4Email }}", "operator": { "type": "string", "operation": "equals" } }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "gmail4"
+            },
+            {
+              "conditions": {
+                "options": { "caseSensitive": false, "leftValue": "", "typeValidation": "loose" },
+                "conditions": [
+                  { "leftValue": "={{ $json.assignedAccount }}", "rightValue": "={{ $node[\"Config\"].json.account5Email }}", "operator": { "type": "string", "operation": "equals" } }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "gmail5"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
+      "name": "Switch by Account",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [1100, 100]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $json.email }}",
+        "subject": "={{ $json.subject }}",
+        "emailType": "text",
+        "message": "={{ $json.body }}",
+        "options": {
+          "appendAttribution": false,
+          "threadId": "={{ $json.threadId || undefined }}",
+          "replyTo": "={{ $node[\"Config\"].json.replyTo }}",
+          "senderName": "={{ $json.senderName }}"
+        }
+      },
+      "id": "f0000001-0000-0000-0000-000000000001",
+      "name": "Gmail Send 1",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1380, -200],
+      "credentials": {
+        "gmailOAuth2": { "id": "REPLACE_WITH_GMAIL1_CRED_ID", "name": "Gmail Account 1" }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $json.email }}",
+        "subject": "={{ $json.subject }}",
+        "emailType": "text",
+        "message": "={{ $json.body }}",
+        "options": {
+          "appendAttribution": false,
+          "threadId": "={{ $json.threadId || undefined }}",
+          "replyTo": "={{ $node[\"Config\"].json.replyTo }}",
+          "senderName": "={{ $json.senderName }}"
+        }
+      },
+      "id": "f0000002-0000-0000-0000-000000000002",
+      "name": "Gmail Send 2",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1380, -50],
+      "credentials": {
+        "gmailOAuth2": { "id": "REPLACE_WITH_GMAIL2_CRED_ID", "name": "Gmail Account 2" }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $json.email }}",
+        "subject": "={{ $json.subject }}",
+        "emailType": "text",
+        "message": "={{ $json.body }}",
+        "options": {
+          "appendAttribution": false,
+          "threadId": "={{ $json.threadId || undefined }}",
+          "replyTo": "={{ $node[\"Config\"].json.replyTo }}",
+          "senderName": "={{ $json.senderName }}"
+        }
+      },
+      "id": "f0000003-0000-0000-0000-000000000003",
+      "name": "Gmail Send 3",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1380, 100],
+      "credentials": {
+        "gmailOAuth2": { "id": "REPLACE_WITH_GMAIL3_CRED_ID", "name": "Gmail Account 3" }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $json.email }}",
+        "subject": "={{ $json.subject }}",
+        "emailType": "text",
+        "message": "={{ $json.body }}",
+        "options": {
+          "appendAttribution": false,
+          "threadId": "={{ $json.threadId || undefined }}",
+          "replyTo": "={{ $node[\"Config\"].json.replyTo }}",
+          "senderName": "={{ $json.senderName }}"
+        }
+      },
+      "id": "f0000004-0000-0000-0000-000000000004",
+      "name": "Gmail Send 4",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1380, 250],
+      "credentials": {
+        "gmailOAuth2": { "id": "REPLACE_WITH_GMAIL4_CRED_ID", "name": "Gmail Account 4" }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $json.email }}",
+        "subject": "={{ $json.subject }}",
+        "emailType": "text",
+        "message": "={{ $json.body }}",
+        "options": {
+          "appendAttribution": false,
+          "threadId": "={{ $json.threadId || undefined }}",
+          "replyTo": "={{ $node[\"Config\"].json.replyTo }}",
+          "senderName": "={{ $json.senderName }}"
+        }
+      },
+      "id": "f0000005-0000-0000-0000-000000000005",
+      "name": "Gmail Send 5",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1380, 400],
+      "credentials": {
+        "gmailOAuth2": { "id": "REPLACE_WITH_GMAIL5_CRED_ID", "name": "Gmail Account 5" }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "numberInputs": 5
+      },
+      "id": "00000001-0000-0000-0000-000000000010",
+      "name": "Merge Send Results",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.1,
+      "position": [1620, 100]
+    },
+    {
+      "parameters": {
+        "jsCode": "// === Build Sheet Update Payload ===\n// After Gmail Send, $json contains:\n//   - all the upstream fields (row, stage, assignedAccount, ...)\n//   - the Gmail API response merged in (id, threadId, labelIds, ...)\n// We construct a single row update keyed on Email.\n\nconst now = new Date().toISOString();\nconst out = [];\n\nfor (const item of $input.all()) {\n  const j = item.json || {};\n  const row = j.row || {};\n  const stage = j.stage;\n  const sendOk = !!(j.id || j.threadId); // Gmail send sets these\n\n  // Preserve any existing user notes; update tid: prefix.\n  let notes = (row['Notes'] || '').toString();\n  // strip an existing tid: token\n  notes = notes.replace(/(^|\\s|\\|)tid:[\\w-]+\\s*\\|?\\s*/g, '').trim();\n  const newThreadId = j.threadId || row['Notes']?.match?.(/tid:([\\w-]+)/)?.[1] || '';\n\n  const update = {\n    'Email': row['Email'],\n    'Last Activity': now,\n    'Notes': newThreadId ? (`tid:${newThreadId}` + (notes ? ' | ' + notes : '')) : notes\n  };\n\n  if (!sendOk) {\n    // Send failed (retries exhausted, continueOnFail let it through).\n    update['Email Status'] = 'Failed';\n    update['Notes'] = (update['Notes'] ? update['Notes'] + ' | ' : '')\n                    + 'SEND_ERROR:' + (j.error?.message || 'unknown').toString().slice(0,120);\n    out.push({ json: update });\n    continue;\n  }\n\n  if (stage === 'first') {\n    update['Email Status']           = 'Sent';\n    update['First Email Sent Date']  = now;\n    update['Assigned Account']       = j.assignedAccount;\n  } else if (stage === 'fu1') {\n    update['Follow Up 1 Status']     = 'Sent';\n    update['Follow Up 1 Date']       = now;\n  } else if (stage === 'fu2') {\n    update['Follow Up 2 Status']     = 'Sent';\n    update['Follow Up 2 Date']       = now;\n  }\n\n  out.push({ json: update });\n}\nreturn out;\n"
+      },
+      "id": "00000002-0000-0000-0000-000000000020",
+      "name": "Build Sheet Update",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1840, 100]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $node[\"Config\"].json.sheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "={{ $node[\"Config\"].json.sheetName }}"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": ["Email"],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "00000003-0000-0000-0000-000000000030",
+      "name": "Update Sheet (Send Result)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [2060, 100],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GS_CRED_ID",
+          "name": "Google Sheets - Cold Email"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500,
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// === Human Delay ===\n// Pick a base delay from a human-like seed sequence and apply +/-25% jitter.\nconst seed = [3000, 3400, 4500, 5000, 7000, 8000, 9000, 11000, 13000];\nconst base = seed[Math.floor(Math.random() * seed.length)];\nconst jitter = 0.75 + Math.random() * 0.5; // 0.75 .. 1.25\nconst delayMs = Math.round(base * jitter);\nreturn [{ json: { ...$json, delayMs } }];\n"
+      },
+      "id": "00000004-0000-0000-0000-000000000040",
+      "name": "Human Delay (Compute)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2280, 100]
+    },
+    {
+      "parameters": {
+        "amount": "={{ $json.delayMs }}",
+        "unit": "ms"
+      },
+      "id": "00000005-0000-0000-0000-000000000050",
+      "name": "Wait (Human Delay)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [2500, 100],
+      "webhookId": "cold-email-wait-human"
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [{ "node": "Config", "type": "main", "index": 0 }]
+      ]
+    },
+    "Config": {
+      "main": [
+        [{ "node": "Business Hours Gate", "type": "main", "index": 0 }]
+      ]
+    },
+    "Business Hours Gate": {
+      "main": [
+        [{ "node": "Read Sheet", "type": "main", "index": 0 }]
+      ]
+    },
+    "Read Sheet": {
+      "main": [
+        [{ "node": "Dedupe + Validate", "type": "main", "index": 0 }]
+      ]
+    },
+    "Dedupe + Validate": {
+      "main": [
+        [{ "node": "IF duplicate flag changed", "type": "main", "index": 0 }]
+      ]
+    },
+    "IF duplicate flag changed": {
+      "main": [
+        [{ "node": "Shape Duplicate Update", "type": "main", "index": 0 }],
+        [{ "node": "Build Queues", "type": "main", "index": 0 }]
+      ]
+    },
+    "Shape Duplicate Update": {
+      "main": [
+        [{ "node": "Update Duplicates in Sheet", "type": "main", "index": 0 }]
+      ]
+    },
+    "Update Duplicates in Sheet": {
+      "main": [
+        [{ "node": "Build Queues", "type": "main", "index": 0 }]
+      ]
+    },
+    "Build Queues": {
+      "main": [
+        [{ "node": "Account Allocator", "type": "main", "index": 0 }]
+      ]
+    },
+    "Account Allocator": {
+      "main": [
+        [{ "node": "Randomize Order", "type": "main", "index": 0 }]
+      ]
+    },
+    "Randomize Order": {
+      "main": [
+        [{ "node": "Send One At A Time", "type": "main", "index": 0 }]
+      ]
+    },
+    "Send One At A Time": {
+      "main": [
+        [],
+        [{ "node": "Prepare Email Content", "type": "main", "index": 0 }]
+      ]
+    },
+    "Prepare Email Content": {
+      "main": [
+        [{ "node": "Switch by Account", "type": "main", "index": 0 }]
+      ]
+    },
+    "Switch by Account": {
+      "main": [
+        [{ "node": "Gmail Send 1", "type": "main", "index": 0 }],
+        [{ "node": "Gmail Send 2", "type": "main", "index": 0 }],
+        [{ "node": "Gmail Send 3", "type": "main", "index": 0 }],
+        [{ "node": "Gmail Send 4", "type": "main", "index": 0 }],
+        [{ "node": "Gmail Send 5", "type": "main", "index": 0 }]
+      ]
+    },
+    "Gmail Send 1": {
+      "main": [
+        [{ "node": "Merge Send Results", "type": "main", "index": 0 }]
+      ]
+    },
+    "Gmail Send 2": {
+      "main": [
+        [{ "node": "Merge Send Results", "type": "main", "index": 1 }]
+      ]
+    },
+    "Gmail Send 3": {
+      "main": [
+        [{ "node": "Merge Send Results", "type": "main", "index": 2 }]
+      ]
+    },
+    "Gmail Send 4": {
+      "main": [
+        [{ "node": "Merge Send Results", "type": "main", "index": 3 }]
+      ]
+    },
+    "Gmail Send 5": {
+      "main": [
+        [{ "node": "Merge Send Results", "type": "main", "index": 4 }]
+      ]
+    },
+    "Merge Send Results": {
+      "main": [
+        [{ "node": "Build Sheet Update", "type": "main", "index": 0 }]
+      ]
+    },
+    "Build Sheet Update": {
+      "main": [
+        [{ "node": "Update Sheet (Send Result)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Update Sheet (Send Result)": {
+      "main": [
+        [{ "node": "Human Delay (Compute)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Human Delay (Compute)": {
+      "main": [
+        [{ "node": "Wait (Human Delay)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Wait (Human Delay)": {
+      "main": [
+        [{ "node": "Send One At A Time", "type": "main", "index": 0 }]
+      ]
+    }
+  }
+}
