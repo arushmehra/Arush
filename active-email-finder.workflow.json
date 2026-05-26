@@ -1,5 +1,5 @@
 {
-  "name": "Active Email Intelligence — Multi-Source OSINT (Claude Opus 4.7)",
+  "name": "Active Email Intelligence — Multi-Source OSINT (Free / Google Gemini)",
   "nodes": [
     {
       "parameters": {},
@@ -183,28 +183,24 @@
     },
     {
       "parameters": {
-        "model": {
-          "__rl": true,
-          "value": "claude-opus-4-7",
-          "mode": "list"
-        },
+        "modelName": "models/gemini-2.0-flash",
         "options": {
           "temperature": 0.1,
-          "maxTokensToSample": 1500
+          "maxOutputTokens": 1500
         }
       },
       "id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
-      "name": "Anthropic Chat Model: Claude Opus 4.7",
-      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
-      "typeVersion": 1.2,
+      "name": "Google Gemini Chat Model (Free)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
       "position": [380, 240],
       "credentials": {
-        "anthropicApi": {
-          "id": "REPLACE_ANTHROPIC_CRED_ID",
-          "name": "Anthropic account"
+        "googlePalmApi": {
+          "id": "REPLACE_GEMINI_CRED_ID",
+          "name": "Google Gemini (PaLM) account"
         }
       },
-      "notes": "Claude Opus 4.7. Low temperature for deterministic reasoning. Returns strict JSON only."
+      "notes": "FREE model. gemini-2.0-flash via Google AI Studio (free tier: 15 RPM, 1M tokens/day, no credit card). Get key at https://aistudio.google.com/app/apikey. Low temperature for deterministic OSINT reasoning. Returns strict JSON only."
     },
     {
       "parameters": {
@@ -456,7 +452,7 @@
         [{ "node": "Code: Build Not Found (no candidates)", "type": "main", "index": 0 }]
       ]
     },
-    "Anthropic Chat Model: Claude Opus 4.7": {
+    "Google Gemini Chat Model (Free)": {
       "ai_languageModel": [[{ "node": "AI Agent: Email Selector", "type": "ai_languageModel", "index": 0 }]]
     },
     "AI Agent: Email Selector": {
@@ -505,7 +501,7 @@
   "pinData": {},
   "meta": {
     "templateCredsSetupCompleted": false,
-    "description": "Active Email Intelligence — multi-source OSINT scraper with Claude Opus 4.7 ranking. No paid APIs. Reads companies from Google Sheets, fans out across website pages + social profile guesses + DuckDuckGo OSINT searches, harvests and validates emails, ranks them with an AI agent, writes results plus a retry queue back to Sheets."
+    "description": "Active Email Intelligence — multi-source OSINT scraper with FREE Google Gemini (gemini-2.0-flash) ranking. Zero paid APIs. Reads companies from Google Sheets, fans out across website pages + social profile guesses + DuckDuckGo OSINT searches, harvests and validates emails, ranks them with an AI agent, writes results plus a retry queue back to Sheets."
   },
   "tags": [
     { "name": "lead-intelligence" },
