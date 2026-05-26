@@ -1,5 +1,5 @@
 {
-  "name": "Active Email Intelligence — Multi-Source OSINT (Free / Google Gemini)",
+  "name": "Email Scraper — Simple (No AI)",
   "nodes": [
     {
       "parameters": {},
@@ -7,8 +7,8 @@
       "name": "Manual Trigger",
       "type": "n8n-nodes-base.manualTrigger",
       "typeVersion": 1,
-      "position": [-1600, 0],
-      "notes": "Click 'Execute Workflow' to start. Swap for a Schedule Trigger for daily runs."
+      "position": [-1200, 0],
+      "notes": "Click Execute to run."
     },
     {
       "parameters": {
@@ -23,257 +23,91 @@
           "value": "Input",
           "mode": "name"
         },
-        "options": {
-          "returnFirstMatch": false
-        }
+        "options": {}
       },
       "id": "22222222-2222-2222-2222-222222222222",
       "name": "Sheets: Read Companies",
       "type": "n8n-nodes-base.googleSheets",
       "typeVersion": 4.4,
-      "position": [-1380, 0],
+      "position": [-1000, 0],
       "credentials": {
         "googleSheetsOAuth2Api": {
           "id": "REPLACE_GSHEETS_CRED_ID",
           "name": "Google Sheets account"
         }
       },
-      "notes": "Input sheet must have columns: 'Company Name', 'Website URL'. Sheet tab name: 'Input'."
+      "notes": "Input tab columns: 'Company Name', 'Website URL'."
     },
     {
       "parameters": {
         "batchSize": 1,
-        "options": {
-          "reset": false
-        }
+        "options": {}
       },
       "id": "33333333-3333-3333-3333-333333333333",
-      "name": "SplitInBatches: Per Company",
+      "name": "Loop: Per Company",
       "type": "n8n-nodes-base.splitInBatches",
       "typeVersion": 3,
-      "position": [-1160, 0],
-      "notes": "Process exactly ONE company per loop iteration so the aggregator sees only that company's sources."
+      "position": [-800, 0]
     },
     {
       "parameters": {
-        "jsCode": "// =============================================================\n// Generate Candidate Sources\n// Expands 1 company into ~20 candidate URLs covering:\n//   official site paths, social profile guesses, OSINT search\n// =============================================================\nconst out = [];\nfor (const item of $input.all()) {\n  const company = String(item.json['Company Name'] || item.json.company || '').trim();\n  let websiteRaw = String(item.json['Website URL'] || item.json.website || '').trim();\n  if (!company || !websiteRaw) continue;\n  if (!/^https?:\\/\\//i.test(websiteRaw)) websiteRaw = 'https://' + websiteRaw;\n  let host = '';\n  try { host = new URL(websiteRaw).hostname.replace(/^www\\./i, ''); } catch (e) { continue; }\n\n  const slugFlat = company.toLowerCase().replace(/[^a-z0-9]+/g, '');\n  const slugDash = company.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');\n  const rootDomain = host.split('.').slice(-2)[0] || slugFlat;\n\n  const classifyUrl = (u) => {\n    try {\n      const p = new URL(u).pathname.toLowerCase();\n      if (p === '' || p === '/') return 'homepage';\n      if (p.includes('contact')) return 'contact';\n      if (p.includes('about')) return 'about';\n      if (p.includes('privacy')) return 'privacy';\n      if (p.includes('term')) return 'terms';\n      if (p.includes('imprint') || p.includes('impressum') || p.includes('legal')) return 'imprint';\n      if (p.includes('support') || p.includes('help')) return 'support';\n      return 'website';\n    } catch (e) { return 'website'; }\n  };\n\n  // Direct site paths to try\n  const paths = ['', '/contact', '/contact-us', '/contacts', '/about', '/about-us',\n    '/privacy', '/privacy-policy', '/terms', '/terms-of-service', '/legal',\n    '/impressum', '/imprint', '/support', '/help'];\n  const directUrls = [];\n  for (const p of paths) {\n    try { directUrls.push(new URL(p, websiteRaw).toString()); } catch (e) {}\n  }\n\n  // Social profile guesses (best-effort by company slug + domain root)\n  const slugs = Array.from(new Set([slugFlat, slugDash, rootDomain].filter(Boolean)));\n  const social = [];\n  for (const s of slugs) {\n    social.push({ url: `https://www.facebook.com/${s}`, t: 'facebook' });\n    social.push({ url: `https://www.instagram.com/${s}/`, t: 'instagram' });\n    social.push({ url: `https://www.linkedin.com/company/${s}`, t: 'linkedin' });\n    social.push({ url: `https://twitter.com/${s}`, t: 'twitter' });\n    social.push({ url: `https://x.com/${s}`, t: 'twitter' });\n  }\n\n  // OSINT searches via DuckDuckGo HTML (free, no API key)\n  const ddqs = [\n    `\\\"@${host}\\\" email`,\n    `\\\"${company}\\\" contact email`,\n    `\\\"${company}\\\" email site:instagram.com`,\n    `\\\"${company}\\\" email site:facebook.com`,\n    `\\\"${company}\\\" email site:linkedin.com`,\n    `\\\"${company}\\\" email site:twitter.com OR site:x.com`,\n    `\\\"${company}\\\" \\\"@${host}\\\"`\n  ];\n  const search = ddqs.map(q => ({\n    url: `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`,\n    t: 'search'\n  }));\n\n  const sources = [\n    ...directUrls.map(u => ({ url: u, sourceType: classifyUrl(u), priority: 1 })),\n    ...social.map(s => ({ url: s.url, sourceType: s.t, priority: 2 })),\n    ...search.map(s => ({ url: s.url, sourceType: s.t, priority: 3 }))\n  ];\n\n  for (const s of sources) {\n    out.push({\n      json: {\n        company,\n        website: websiteRaw,\n        host,\n        rowIndex: item.json.row_number || item.json.rowNumber || null,\n        ...s\n      }\n    });\n  }\n}\nreturn out;\n"
+        "jsCode": "// Build candidate URLs for one company: homepage + common pages.\nconst out = [];\nfor (const item of $input.all()) {\n  const company = String(item.json['Company Name'] || '').trim();\n  let site = String(item.json['Website URL'] || '').trim();\n  if (!company || !site) continue;\n  if (!/^https?:\\/\\//i.test(site)) site = 'https://' + site;\n  let host = '';\n  try { host = new URL(site).hostname.replace(/^www\\./i, ''); } catch (e) { continue; }\n\n  const paths = ['', '/contact', '/contact-us', '/about', '/about-us', '/privacy-policy', '/imprint'];\n  const classify = (p) => {\n    p = p.toLowerCase();\n    if (!p || p === '/') return 'homepage';\n    if (p.includes('contact')) return 'contact';\n    if (p.includes('about')) return 'about';\n    if (p.includes('privacy')) return 'privacy';\n    if (p.includes('imprint') || p.includes('legal')) return 'imprint';\n    return 'website';\n  };\n  for (const p of paths) {\n    let url = '';\n    try { url = new URL(p, site).toString(); } catch (e) { continue; }\n    out.push({ json: { company, website: site, host, url, sourceType: classify(p) } });\n  }\n}\nreturn out;\n"
       },
       "id": "44444444-4444-4444-4444-444444444444",
-      "name": "Code: Generate Candidate Sources",
+      "name": "Build URLs",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [-940, 0],
-      "notes": "Builds the full candidate URL list per company: homepage + contact/about/legal pages + social guesses + DuckDuckGo OSINT searches."
+      "position": [-600, 0],
+      "notes": "For each company: homepage + /contact, /contact-us, /about, /about-us, /privacy-policy, /imprint."
     },
     {
       "parameters": {
         "url": "={{ $json.url }}",
         "options": {
-          "timeout": 15000,
-          "redirect": {
-            "redirect": {
-              "followRedirects": true,
-              "maxRedirects": 5
-            }
-          },
-          "response": {
-            "response": {
-              "fullResponse": true,
-              "neverError": true,
-              "responseFormat": "text"
-            }
-          },
-          "batching": {
-            "batch": {
-              "batchSize": 4,
-              "batchInterval": 1500
-            }
-          }
+          "timeout": 12000,
+          "redirect": { "redirect": { "followRedirects": true, "maxRedirects": 5 } },
+          "response": { "response": { "neverError": true, "responseFormat": "text" } },
+          "batching": { "batch": { "batchSize": 4, "batchInterval": 1000 } }
         },
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
             { "name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36" },
-            { "name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" },
-            { "name": "Accept-Language", "value": "en-US,en;q=0.9" },
-            { "name": "Cache-Control", "value": "no-cache" }
+            { "name": "Accept", "value": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8" },
+            { "name": "Accept-Language", "value": "en-US,en;q=0.9" }
           ]
         }
       },
       "id": "55555555-5555-5555-5555-555555555555",
-      "name": "HTTP: Fetch Source",
+      "name": "Fetch Page",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [-720, 0],
+      "position": [-400, 0],
       "continueOnFail": true,
-      "retryOnFail": true,
-      "maxTries": 3,
-      "waitBetweenTries": 2000,
       "alwaysOutputData": true,
-      "notes": "Fetches each candidate URL with browser-like headers, retry, timeout, and rate-limit batching. Errors do not stop the workflow."
+      "notes": "Browser UA, 12s timeout, throttled, errors do not stop the flow."
     },
     {
       "parameters": {
-        "operation": "extractHtmlContent",
-        "dataPropertyName": "data",
-        "extractionValues": {
-          "values": [
-            { "key": "bodyText", "cssSelector": "body", "returnValue": "text" },
-            { "key": "title", "cssSelector": "title", "returnValue": "text" },
-            { "key": "metaDescription", "cssSelector": "meta[name=\"description\"]", "returnValue": "attribute", "attribute": "content" },
-            { "key": "ogUpdatedTime", "cssSelector": "meta[property=\"article:modified_time\"], meta[property=\"og:updated_time\"]", "returnValue": "attribute", "attribute": "content" },
-            { "key": "mailtos", "cssSelector": "a[href^=\"mailto:\"]", "returnValue": "attribute", "attribute": "href", "returnArray": true },
-            { "key": "links", "cssSelector": "a[href]", "returnValue": "attribute", "attribute": "href", "returnArray": true }
-          ]
-        },
-        "options": {
-          "trimValues": true
-        }
+        "jsCode": "// Extract emails from each page (mailto: + regex with deobfuscation).\nconst items = [];\nfor (const it of $input.all()) {\n  const j = it.json;\n  const html = String(j.data || j.body || '');\n\n  // Decode common obfuscations: [at], (at), [dot], (dot)\n  const decoded = html\n    .replace(/\\s*\\[\\s*at\\s*\\]\\s*/gi, '@')\n    .replace(/\\s*\\(\\s*at\\s*\\)\\s*/gi, '@')\n    .replace(/\\s*\\[\\s*dot\\s*\\]\\s*/gi, '.')\n    .replace(/\\s*\\(\\s*dot\\s*\\)\\s*/gi, '.');\n\n  const found = new Set();\n  const mailtoSet = new Set();\n\n  // mailto links\n  const mailtoRe = /mailto:([^\"'>\\s?]+)/gi;\n  let m;\n  while ((m = mailtoRe.exec(html)) !== null) {\n    const e = m[1].trim().toLowerCase();\n    if (e) { mailtoSet.add(e); found.add(e); }\n  }\n  // plain emails\n  const emailRe = /[A-Z0-9._%+\\-]+@[A-Z0-9.\\-]+\\.[A-Z]{2,}/gi;\n  while ((m = emailRe.exec(decoded)) !== null) {\n    found.add(m[0].trim().toLowerCase());\n  }\n\n  const emails = Array.from(found).map(e => ({ email: e, fromMailto: mailtoSet.has(e) }));\n  items.push({ json: { company: j.company, website: j.website, host: j.host, url: j.url, sourceType: j.sourceType, emails } });\n}\nreturn items;\n"
       },
       "id": "66666666-6666-6666-6666-666666666666",
-      "name": "HTML: Extract Content",
-      "type": "n8n-nodes-base.html",
-      "typeVersion": 1.2,
-      "position": [-500, 0],
-      "alwaysOutputData": true,
-      "notes": "Parses page HTML to capture body text, title, meta description, last-modified meta, all mailto: links, and outbound links."
+      "name": "Extract Emails",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-200, 0],
+      "notes": "Pulls mailto: hrefs and runs an email regex over the page (after decoding [at]/(at)/[dot]/(dot))."
     },
     {
       "parameters": {
-        "jsCode": "// =============================================================\n// Extract Emails Per Source\n// Pulls candidate emails from page text, mailto: hrefs, decodes\n// common obfuscations ([at] (at) [dot]), captures freshness signals.\n// =============================================================\nconst items = [];\nfor (const it of $input.all()) {\n  const j = it.json;\n  const status = j.statusCode || j.status || 0;\n  const ok = status >= 200 && status < 400;\n  const html = String(j.data || j.body || '');\n  const bodyText = String(j.bodyText || '');\n  const title = String(j.title || '');\n  const ogUpdated = j.ogUpdatedTime || null;\n  const lastModHeader = (j.headers && (j.headers['last-modified'] || j.headers['Last-Modified'])) || null;\n\n  const emailRegex = /[A-Z0-9._%+\\-]+@[A-Z0-9.\\-]+\\.[A-Z]{2,}/gi;\n  const found = new Set();\n  const mailtoSet = new Set();\n\n  // 1) mailto: hrefs from HTML extract\n  const mailtos = Array.isArray(j.mailtos) ? j.mailtos : (j.mailtos ? [j.mailtos] : []);\n  for (const mt of mailtos) {\n    const e = String(mt).replace(/^mailto:/i, '').split('?')[0].trim().toLowerCase();\n    if (e) { mailtoSet.add(e); found.add(e); }\n  }\n  // 2) raw HTML mailto regex (in case HTML extract missed them)\n  const mailtoRe = /mailto:([^\"'>\\s?]+)/gi;\n  let mm; while ((mm = mailtoRe.exec(html)) !== null) {\n    const e = mm[1].trim().toLowerCase();\n    if (e) { mailtoSet.add(e); found.add(e); }\n  }\n  // 3) decode obfuscations and run email regex over body+html\n  const decoded = (bodyText + '\\n' + html)\n    .replace(/\\s*\\[\\s*at\\s*\\]\\s*/gi, '@')\n    .replace(/\\s*\\(\\s*at\\s*\\)\\s*/gi, '@')\n    .replace(/\\s*\\{\\s*at\\s*\\}\\s*/gi, '@')\n    .replace(/\\s+at\\s+(?=[a-z0-9.\\-]+\\.[a-z]{2,})/gi, '@')\n    .replace(/\\s*\\[\\s*dot\\s*\\]\\s*/gi, '.')\n    .replace(/\\s*\\(\\s*dot\\s*\\)\\s*/gi, '.');\n  let em; while ((em = emailRegex.exec(decoded)) !== null) {\n    found.add(em[0].trim().toLowerCase());\n  }\n\n  const emailRecs = Array.from(found).map(email => ({\n    email,\n    fromMailto: mailtoSet.has(email),\n    sourceType: j.sourceType,\n    sourceUrl: j.url,\n    pageTitle: title.slice(0, 200),\n    ogUpdated,\n    lastModified: lastModHeader\n  }));\n\n  items.push({\n    json: {\n      company: j.company,\n      website: j.website,\n      host: j.host,\n      sourceUrl: j.url,\n      sourceType: j.sourceType,\n      priority: j.priority,\n      fetchSucceeded: ok,\n      statusCode: status,\n      pageTitle: title.slice(0, 200),\n      ogUpdated,\n      lastModified: lastModHeader,\n      emails: emailRecs\n    }\n  });\n}\nreturn items;\n"
+        "jsCode": "// Aggregate all sources for ONE company, dedupe, score, pick the best email.\nconst all = $input.all();\nif (!all.length) return [];\n\nconst company = all[0].json.company;\nconst website = all[0].json.website;\nconst host = String(all[0].json.host || '').toLowerCase();\n\nconst DISPOSABLE = new Set(['mailinator.com','guerrillamail.com','tempmail.com','10minutemail.com','yopmail.com','throwaway.email','trashmail.com','sharklasers.com','getnada.com','maildrop.cc','dispostable.com','tempr.email','fakeinbox.com']);\nconst GENERIC = new Set(['gmail.com','yahoo.com','hotmail.com','outlook.com','aol.com','icloud.com','protonmail.com','proton.me','live.com','msn.com','gmx.com','mail.com','zoho.com','yandex.com']);\nconst BLOCKED_DOMAINS = ['example.com','test.com','sentry.io','wixpress.com','wordpress.com','squarespace.com','schema.org','w3.org','duckduckgo.com'];\nconst BLOCKED_LOCAL = /^(noreply|no-reply|donotreply|do-not-reply|mailer-daemon|postmaster|wordpress|user|name|email|test|example|abuse)$/i;\n\nconst pool = new Map();\nfor (const it of all) {\n  const j = it.json;\n  for (const rec of (j.emails || [])) {\n    let email = String(rec.email || '').trim().toLowerCase().replace(/[\\.,;:!?\\)\\]\\}>]+$/, '');\n    if (!/^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$/.test(email)) continue;\n    if (/\\.(png|jpg|jpeg|gif|webp|svg|css|js|ico|woff2?)$/i.test(email)) continue;\n    const [local, domain] = email.split('@');\n    if (!domain) continue;\n    if (DISPOSABLE.has(domain)) continue;\n    if (BLOCKED_DOMAINS.some(b => domain === b || domain.endsWith('.' + b))) continue;\n    if (BLOCKED_LOCAL.test(local) && domain !== host) continue;\n\n    const isBiz = domain === host || domain.endsWith('.' + host) || host.endsWith('.' + domain);\n    if (!pool.has(email)) {\n      pool.set(email, { email, domain, isBusinessDomain: isBiz, isGeneric: GENERIC.has(domain), sources: [] });\n    }\n    pool.get(email).sources.push({ type: j.sourceType, url: j.url, fromMailto: !!rec.fromMailto });\n  }\n}\n\nconst ROLE_BONUS = ['contact','hello','info','sales','support','office','enquiries','enquiry','team'];\nconst scored = Array.from(pool.values()).map(c => {\n  const types = new Set(c.sources.map(s => s.type));\n  let s = 0;\n  if (c.isBusinessDomain) s += 35;\n  if (!c.isGeneric) s += 8;\n  if (types.has('contact')) s += 15;\n  if (types.has('imprint')) s += 12;\n  if (types.has('about')) s += 6;\n  if (types.has('homepage')) s += 4;\n  if (types.has('privacy')) s += 2;\n  s += Math.min(types.size * 4, 12); // multi-page corroboration\n  if (c.sources.some(x => x.fromMailto)) s += 8;\n  const local = c.email.split('@')[0];\n  if (ROLE_BONUS.includes(local) && c.isBusinessDomain) s += 6;\n  if (BLOCKED_LOCAL.test(local)) s -= 20;\n  c.score = Math.max(0, Math.min(100, s));\n  c.sourceTypes = Array.from(types);\n  return c;\n});\n\nscored.sort((a, b) => b.score - a.score);\n\nlet email = 'Not Found';\nlet source = 'none';\nlet sourceUrl = null;\nlet confidence = 0;\nlet reason = 'No emails found on homepage, contact, about, privacy, or imprint pages.';\nlet runnerUp = null;\n\nif (scored.length) {\n  const best = scored[0];\n  email = best.email;\n  // Prefer the highest-priority source URL where this email appeared.\n  const order = ['contact','imprint','about','homepage','privacy','website'];\n  best.sources.sort((a,b) => order.indexOf(a.type) - order.indexOf(b.type));\n  source = best.sources[0].type;\n  sourceUrl = best.sources[0].url;\n  confidence = best.score;\n  const bits = [];\n  if (best.isBusinessDomain) bits.push('business-domain match'); else if (best.isGeneric) bits.push('generic provider');\n  if (best.sources.some(x => x.fromMailto)) bits.push('mailto link');\n  bits.push(`found on ${best.sourceTypes.join(', ')}`);\n  reason = bits.join('; ');\n  if (scored[1]) runnerUp = scored[1].email + ' (' + scored[1].score + ')';\n}\n\nreturn [{ json: { company, website, email, source, sourceUrl, confidence: confidence + '%', reason, runnerUp, candidatesConsidered: scored.length, runAt: new Date().toISOString() } }];\n"
       },
       "id": "77777777-7777-7777-7777-777777777777",
-      "name": "Code: Extract Emails Per Source",
+      "name": "Pick Best Email",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [-280, 0],
-      "notes": "Per-source email harvesting: mailto links, HTML mailto regex, plus body text after deobfuscation ([at]/(at)/[dot]/(dot))."
-    },
-    {
-      "parameters": {
-        "jsCode": "// =============================================================\n// Aggregate, Validate, Dedupe & Pre-score\n// Collapses ~20 source items into 1 candidate set per company.\n// =============================================================\nconst all = $input.all();\nif (all.length === 0) return [{ json: { hasCandidates: false, candidates: [], sourceLog: [] } }];\n\nconst company = all[0].json.company;\nconst website = all[0].json.website;\nconst host = String(all[0].json.host || '').toLowerCase();\n\nconst DISPOSABLE = new Set(['mailinator.com','guerrillamail.com','tempmail.com','10minutemail.com','yopmail.com','throwaway.email','trashmail.com','sharklasers.com','getnada.com','maildrop.cc','dispostable.com','tempr.email','fakeinbox.com']);\nconst GENERIC = new Set(['gmail.com','yahoo.com','hotmail.com','outlook.com','aol.com','icloud.com','protonmail.com','proton.me','live.com','msn.com','gmx.com','mail.com','zoho.com','yandex.com']);\nconst BLOCKED_TLDS = ['example.com','test.com','domain.com','email.com','sample.com','sentry.io','wixpress.com','mysite.com','wordpress.com','squarespace.com','jimdo.com','duckduckgo.com','w3.org','schema.org','sentry-next.wixpress.com'];\n\nconst sourceLog = [];\nconst pool = new Map();\n\nfor (const it of all) {\n  const j = it.json;\n  sourceLog.push({\n    url: j.sourceUrl,\n    sourceType: j.sourceType,\n    success: !!j.fetchSucceeded,\n    status: j.statusCode || 0,\n    emailsFound: (j.emails || []).length,\n    pageTitle: j.pageTitle || '',\n    ogUpdated: j.ogUpdated || null,\n    lastModified: j.lastModified || null\n  });\n  for (const rec of (j.emails || [])) {\n    let email = String(rec.email || '').trim().toLowerCase();\n    if (!email) continue;\n    // strip trailing punctuation that regex sometimes captures\n    email = email.replace(/[\\.,;:!?\\)\\]\\}>]+$/, '');\n    if (!/^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$/.test(email)) continue;\n    if (/\\.(png|jpg|jpeg|gif|webp|svg|css|js|ico|woff2?)$/i.test(email)) continue;\n    if (/^(noreply|no-reply|donotreply|do-not-reply|mailer-daemon|postmaster|wordpress|user|name|email|test|example|abuse)@/i.test(email) && !email.includes('@' + host)) {\n      // keep only if business domain\n    }\n    const domain = email.split('@')[1];\n    if (!domain) continue;\n    if (DISPOSABLE.has(domain)) continue;\n    if (BLOCKED_TLDS.some(b => domain === b || domain.endsWith('.' + b))) continue;\n\n    if (!pool.has(email)) {\n      pool.set(email, {\n        email,\n        domain,\n        isBusinessDomain: domain === host || domain.endsWith('.' + host) || host.endsWith('.' + domain),\n        isGenericProvider: GENERIC.has(domain),\n        sources: []\n      });\n    }\n    pool.get(email).sources.push({\n      type: rec.sourceType,\n      url: rec.sourceUrl,\n      fromMailto: !!rec.fromMailto,\n      pageTitle: rec.pageTitle || '',\n      ogUpdated: rec.ogUpdated || null,\n      lastModified: rec.lastModified || null\n    });\n  }\n}\n\n// Pre-score candidates (Claude does the final ranking)\nconst nowMs = Date.now();\nconst scored = Array.from(pool.values()).map(c => {\n  let s = 0;\n  if (c.isBusinessDomain) s += 32;\n  if (!c.isGenericProvider) s += 8;\n  const types = new Set(c.sources.map(x => x.type));\n  c.sourceTypes = Array.from(types);\n  s += Math.min(types.size * 7, 21);\n  if (types.has('contact')) s += 10;\n  if (types.has('homepage')) s += 4;\n  if (types.has('imprint')) s += 8;\n  if (['instagram','facebook','linkedin','twitter'].some(t => types.has(t))) s += 8;\n  if (c.sources.some(x => x.fromMailto)) s += 6;\n  // Freshness from headers / og:updated\n  const newest = c.sources.map(x => {\n    const t = x.ogUpdated || x.lastModified;\n    if (!t) return 0;\n    const ms = Date.parse(t); return isNaN(ms) ? 0 : ms;\n  }).reduce((a,b) => Math.max(a,b), 0);\n  c.freshnessIso = newest ? new Date(newest).toISOString() : null;\n  if (newest) {\n    const ageDays = (nowMs - newest) / 86400000;\n    if (ageDays < 90) s += 10;\n    else if (ageDays < 365) s += 5;\n  }\n  // Penalize role-based generic mailboxes unless on business domain\n  const local = c.email.split('@')[0];\n  if (/^(info|contact|hello|hi|admin|support|sales|service)$/i.test(local) && !c.isBusinessDomain) s -= 5;\n  c.preliminaryScore = Math.max(0, Math.min(s, 95));\n  return c;\n});\n\nscored.sort((a, b) => b.preliminaryScore - a.preliminaryScore);\nconst top = scored.slice(0, 12);\n\nreturn [{\n  json: {\n    company,\n    website,\n    host,\n    candidateCount: scored.length,\n    candidates: top,\n    sourceLog,\n    hasCandidates: scored.length > 0,\n    runAt: new Date().toISOString()\n  }\n}];\n"
-      },
-      "id": "88888888-8888-8888-8888-888888888888",
-      "name": "Code: Aggregate & Validate",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [-60, 0],
-      "notes": "Collapses all per-source results into one candidate set per company. Dedupes, filters disposable/invalid, pre-scores by domain match, source diversity, mailto presence, and page freshness."
-    },
-    {
-      "parameters": {
-        "conditions": {
-          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
-          "conditions": [
-            {
-              "leftValue": "={{ $json.hasCandidates }}",
-              "rightValue": true,
-              "operator": { "type": "boolean", "operation": "true", "singleValue": true }
-            }
-          ],
-          "combinator": "and"
-        },
-        "options": {}
-      },
-      "id": "99999999-9999-9999-9999-999999999999",
-      "name": "IF: Has Candidates?",
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2,
-      "position": [160, 0]
-    },
-    {
-      "parameters": {
-        "modelName": "models/gemini-2.0-flash",
-        "options": {
-          "temperature": 0.1,
-          "maxOutputTokens": 1500
-        }
-      },
-      "id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
-      "name": "Google Gemini Chat Model (Free)",
-      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
-      "typeVersion": 1,
-      "position": [380, 240],
-      "credentials": {
-        "googlePalmApi": {
-          "id": "REPLACE_GEMINI_CRED_ID",
-          "name": "Google Gemini (PaLM) account"
-        }
-      },
-      "notes": "FREE model. gemini-2.0-flash via Google AI Studio (free tier: 15 RPM, 1M tokens/day, no credit card). Get key at https://aistudio.google.com/app/apikey. Low temperature for deterministic OSINT reasoning. Returns strict JSON only."
-    },
-    {
-      "parameters": {
-        "promptType": "define",
-        "text": "=You are investigating which email address belongs to and is currently MONITORED by this business.\n\n# TARGET\nCompany: {{ $json.company }}\nWebsite: {{ $json.website }}\nDomain (host): {{ $json.host }}\nRun timestamp: {{ $json.runAt }}\n\n# CANDIDATE EMAILS (already deduped and pre-scored, JSON)\n{{ JSON.stringify($json.candidates, null, 2) }}\n\n# SOURCE LOG (all URLs we attempted, success flags, freshness signals, JSON)\n{{ JSON.stringify($json.sourceLog, null, 2) }}\n\n# YOUR TASK\nApply the OSINT methodology in your system instructions. Choose the SINGLE email most likely to be active and monitored RIGHT NOW. Reject anything weak. If nothing meets the bar, return Not Found.\n\nReturn ONLY valid JSON, no markdown, no prose, no code fences. Schema:\n{\n  \"email\": \"string or 'Not Found'\",\n  \"source\": \"website | contact | about | privacy | terms | imprint | facebook | instagram | linkedin | twitter | google | other | unknown\",\n  \"source_url\": \"string or null\",\n  \"confidence\": integer 0-100,\n  \"reason\": \"<= 220 chars, cite the freshness or social-proof signal\",\n  \"runner_up\": { \"email\": \"string or null\", \"confidence\": integer 0-100 }\n}",
-        "options": {
-          "systemMessage": "You are an elite OSINT investigator specialized in B2B contact intelligence. You verify whether an email is CURRENTLY MONITORED by the business, not merely that it once existed.\n\nMETHOD\n1. Domain alignment: emails on the company's own domain (or a clear corporate subdomain) outrank generic providers (gmail/yahoo/outlook) UNLESS the social proof is overwhelming AND fresh.\n2. Freshness: prefer signals from sources with recent og:updated_time or Last-Modified headers, social profile bios, or pages that are visibly maintained. Treat anything > 18 months old as cold unless corroborated.\n3. Multi-source corroboration: an email confirmed across 2+ independent sources (e.g. Contact page + Instagram bio) is far stronger than a single-source hit.\n4. Source weight: Contact / Imprint / About > Social bios > Footer > Privacy/Terms boilerplate > search-engine snippets. Mailto: hyperlinks beat plain-text matches because they are click-targets the business actively maintains.\n5. Role bias: prefer addressable role mailboxes (contact@, hello@, info@, sales@) on the business domain over personal-looking addresses unless the personal address has stronger social proof and is on the business domain.\n6. Reject: vendor placeholders (sentry.io, wixpress.com, wordpress.com, schema.org, w3.org), example.com, image-extension false positives, disposable inboxes, and any email lifted from privacy-policy boilerplate without other corroboration.\n7. Generic-provider on business that has its own domain: this is a yellow flag. Only pick it if the business genuinely uses that provider AND the source is fresh and primary (e.g. Instagram bio updated this year).\n\nCONFIDENCE CALIBRATION\n- 90-100: business-domain email, multi-source, mailto, fresh signals.\n- 75-89: business-domain email, single high-quality source (contact / imprint / social bio).\n- 60-74: business-domain email from a single weaker source, OR generic-provider with strong fresh social proof.\n- 40-59: only weak evidence; better than nothing but flag for review.\n- <40: do NOT return the email; return 'Not Found' with confidence 0-39 and explain why.\n\nOUTPUT DISCIPLINE\n- Return JSON ONLY. No commentary, no code fences.\n- Reasoning must cite the actual signal you used (source type, freshness, corroboration).\n- Never invent emails. Never return one that is not in the candidate list.\n- If candidates are all weak / boilerplate / disposable, return 'Not Found'."
-        }
-      },
-      "id": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
-      "name": "AI Agent: Email Selector",
-      "type": "@n8n/n8n-nodes-langchain.agent",
-      "typeVersion": 1.7,
-      "position": [380, 0],
-      "notes": "Sends candidate emails + source log to Claude with the OSINT system prompt. Returns strict JSON."
-    },
-    {
-      "parameters": {
-        "jsCode": "// =============================================================\n// Parse AI Output -> normalized result row\n// =============================================================\nconst it = $input.first();\nconst j = it.json;\nconst raw = String(j.output || j.text || j.response || '').trim();\n\nlet parsed = null;\ntry { parsed = JSON.parse(raw); } catch (e) {\n  const m = raw.match(/\\{[\\s\\S]*\\}/);\n  if (m) { try { parsed = JSON.parse(m[0]); } catch (e2) {} }\n}\nif (!parsed || typeof parsed !== 'object') {\n  parsed = { email: 'Not Found', source: 'unknown', confidence: 0, reason: 'AI response unparseable: ' + raw.slice(0, 180) };\n}\n\nconst confNum = (() => {\n  const c = parsed.confidence;\n  if (typeof c === 'number') return Math.max(0, Math.min(100, Math.round(c)));\n  const n = parseInt(String(c).replace('%', ''), 10);\n  return isNaN(n) ? 0 : Math.max(0, Math.min(100, n));\n})();\n\nconst email = String(parsed.email || 'Not Found').trim();\nconst isFound = email && email.toLowerCase() !== 'not found' && /@/.test(email);\n\nreturn [{\n  json: {\n    company: j.company,\n    website: j.website,\n    host: j.host,\n    email: isFound ? email : 'Not Found',\n    source: String(parsed.source || (isFound ? 'unknown' : 'none')).toLowerCase(),\n    sourceUrl: parsed.source_url || null,\n    confidence: isFound ? confNum : Math.min(confNum, 39),\n    reason: String(parsed.reason || '').slice(0, 400),\n    runnerUpEmail: parsed.runner_up && parsed.runner_up.email ? parsed.runner_up.email : null,\n    runnerUpConfidence: parsed.runner_up && parsed.runner_up.confidence ? parsed.runner_up.confidence : null,\n    candidateCount: (j.candidates || []).length,\n    candidates: j.candidates || [],\n    sourceLog: j.sourceLog || [],\n    runAt: j.runAt,\n    aiRaw: raw.slice(0, 800)\n  }\n}];\n"
-      },
-      "id": "cccccccc-cccc-cccc-cccc-cccccccccccc",
-      "name": "Code: Parse AI Output",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [600, 0]
-    },
-    {
-      "parameters": {
-        "conditions": {
-          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
-          "conditions": [
-            {
-              "leftValue": "={{ $json.confidence }}",
-              "rightValue": 40,
-              "operator": { "type": "number", "operation": "gte" }
-            },
-            {
-              "leftValue": "={{ $json.email }}",
-              "rightValue": "Not Found",
-              "operator": { "type": "string", "operation": "notEquals" }
-            }
-          ],
-          "combinator": "and"
-        },
-        "options": {}
-      },
-      "id": "dddddddd-dddd-dddd-dddd-dddddddddddd",
-      "name": "IF: Confidence >= 40?",
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2,
-      "position": [820, 0]
-    },
-    {
-      "parameters": {
-        "jsCode": "// Build Not Found row for the no-candidates path.\nconst j = $input.first().json;\nreturn [{\n  json: {\n    company: j.company,\n    website: j.website,\n    host: j.host || '',\n    email: 'Not Found',\n    source: 'none',\n    sourceUrl: null,\n    confidence: 0,\n    reason: 'No candidate emails discovered across website, social profiles, or OSINT searches.',\n    runnerUpEmail: null,\n    runnerUpConfidence: null,\n    candidateCount: 0,\n    candidates: [],\n    sourceLog: j.sourceLog || [],\n    runAt: j.runAt || new Date().toISOString(),\n    aiRaw: ''\n  }\n}];\n"
-      },
-      "id": "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
-      "name": "Code: Build Not Found (no candidates)",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [380, -240]
-    },
-    {
-      "parameters": {
-        "mode": "combine",
-        "combineBy": "combineByPosition",
-        "options": {}
-      },
-      "id": "ffffffff-ffff-ffff-ffff-ffffffffffff",
-      "name": "Merge: Final Result",
-      "type": "n8n-nodes-base.merge",
-      "typeVersion": 3,
-      "position": [1040, 0]
+      "position": [0, 0],
+      "notes": "Deterministic scoring: business-domain match (+35), contact page (+15), imprint (+12), about (+6), mailto link (+8), multi-page corroboration, role-mailbox bonus on business domain. Picks the top-scored email; otherwise 'Not Found'."
     },
     {
       "parameters": {
@@ -293,129 +127,49 @@
           "value": {
             "Name": "={{ $json.company }}",
             "Website": "={{ $json.website }}",
-            "Email Extracted": "={{ $json.email }}",
+            "Email": "={{ $json.email }}",
             "Source": "={{ $json.source }}",
-            "Confidence Score": "={{ $json.confidence + '%' }}",
-            "Reason": "={{ $json.reason }}",
             "Source URL": "={{ $json.sourceUrl }}",
-            "Runner-Up Email": "={{ $json.runnerUpEmail }}",
-            "Candidates Considered": "={{ $json.candidateCount }}",
+            "Confidence": "={{ $json.confidence }}",
+            "Reason": "={{ $json.reason }}",
+            "Runner-Up": "={{ $json.runnerUp }}",
             "Run At": "={{ $json.runAt }}"
           },
           "matchingColumns": [],
           "schema": [
             { "id": "Name", "displayName": "Name", "type": "string" },
             { "id": "Website", "displayName": "Website", "type": "string" },
-            { "id": "Email Extracted", "displayName": "Email Extracted", "type": "string" },
+            { "id": "Email", "displayName": "Email", "type": "string" },
             { "id": "Source", "displayName": "Source", "type": "string" },
-            { "id": "Confidence Score", "displayName": "Confidence Score", "type": "string" },
-            { "id": "Reason", "displayName": "Reason", "type": "string" },
             { "id": "Source URL", "displayName": "Source URL", "type": "string" },
-            { "id": "Runner-Up Email", "displayName": "Runner-Up Email", "type": "string" },
-            { "id": "Candidates Considered", "displayName": "Candidates Considered", "type": "number" },
+            { "id": "Confidence", "displayName": "Confidence", "type": "string" },
+            { "id": "Reason", "displayName": "Reason", "type": "string" },
+            { "id": "Runner-Up", "displayName": "Runner-Up", "type": "string" },
             { "id": "Run At", "displayName": "Run At", "type": "string" }
           ]
         },
         "options": {}
       },
-      "id": "10101010-1010-1010-1010-101010101010",
+      "id": "88888888-8888-8888-8888-888888888888",
       "name": "Sheets: Append Output",
       "type": "n8n-nodes-base.googleSheets",
       "typeVersion": 4.4,
-      "position": [1260, 0],
+      "position": [200, 0],
       "credentials": {
         "googleSheetsOAuth2Api": {
           "id": "REPLACE_GSHEETS_CRED_ID",
           "name": "Google Sheets account"
         }
       },
-      "notes": "Output tab columns: Name | Website | Email Extracted | Source | Confidence Score | Reason | Source URL | Runner-Up Email | Candidates Considered | Run At"
-    },
-    {
-      "parameters": {
-        "conditions": {
-          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
-          "conditions": [
-            {
-              "leftValue": "={{ $json.email }}",
-              "rightValue": "Not Found",
-              "operator": { "type": "string", "operation": "equals" }
-            }
-          ],
-          "combinator": "and"
-        },
-        "options": {}
-      },
-      "id": "20202020-2020-2020-2020-202020202020",
-      "name": "IF: Was Not Found?",
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2,
-      "position": [1480, 0]
-    },
-    {
-      "parameters": {
-        "operation": "append",
-        "documentId": {
-          "__rl": true,
-          "value": "REPLACE_WITH_GOOGLE_SHEET_ID",
-          "mode": "id"
-        },
-        "sheetName": {
-          "__rl": true,
-          "value": "RetryQueue",
-          "mode": "name"
-        },
-        "columns": {
-          "mappingMode": "defineBelow",
-          "value": {
-            "Company Name": "={{ $json.company }}",
-            "Website URL": "={{ $json.website }}",
-            "Reason": "={{ $json.reason }}",
-            "Last Attempt": "={{ $json.runAt }}",
-            "Attempts": "1"
-          },
-          "matchingColumns": [],
-          "schema": [
-            { "id": "Company Name", "displayName": "Company Name", "type": "string" },
-            { "id": "Website URL", "displayName": "Website URL", "type": "string" },
-            { "id": "Reason", "displayName": "Reason", "type": "string" },
-            { "id": "Last Attempt", "displayName": "Last Attempt", "type": "string" },
-            { "id": "Attempts", "displayName": "Attempts", "type": "number" }
-          ]
-        },
-        "options": {}
-      },
-      "id": "30303030-3030-3030-3030-303030303030",
-      "name": "Sheets: Retry Queue",
-      "type": "n8n-nodes-base.googleSheets",
-      "typeVersion": 4.4,
-      "position": [1700, 120],
-      "credentials": {
-        "googleSheetsOAuth2Api": {
-          "id": "REPLACE_GSHEETS_CRED_ID",
-          "name": "Google Sheets account"
-        }
-      },
-      "notes": "Companies that returned Not Found are appended here for re-processing in a later run."
-    },
-    {
-      "parameters": {
-        "jsCode": "// Compact log line per company for n8n's execution log.\nconst j = $input.first().json;\nconst pad = (s, n) => String(s || '').slice(0, n);\nconsole.log(`[email-finder] ${pad(j.company, 40).padEnd(40)} | ${pad(j.email, 40).padEnd(40)} | conf=${j.confidence}% src=${j.source}`);\nreturn [{ json: j }];\n"
-      },
-      "id": "40404040-4040-4040-4040-404040404040",
-      "name": "Code: Log Result",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [1700, -120]
+      "notes": "Output tab columns: Name | Website | Email | Source | Source URL | Confidence | Reason | Runner-Up | Run At"
     },
     {
       "parameters": {},
-      "id": "50505050-5050-5050-5050-505050505050",
-      "name": "NoOp: Done",
+      "id": "99999999-9999-9999-9999-999999999999",
+      "name": "Done",
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
-      "position": [-940, 240],
-      "notes": "Reached when SplitInBatches has finished every company."
+      "position": [-600, 200]
     }
   ],
   "connections": {
@@ -423,70 +177,28 @@
       "main": [[{ "node": "Sheets: Read Companies", "type": "main", "index": 0 }]]
     },
     "Sheets: Read Companies": {
-      "main": [[{ "node": "SplitInBatches: Per Company", "type": "main", "index": 0 }]]
+      "main": [[{ "node": "Loop: Per Company", "type": "main", "index": 0 }]]
     },
-    "SplitInBatches: Per Company": {
+    "Loop: Per Company": {
       "main": [
-        [{ "node": "NoOp: Done", "type": "main", "index": 0 }],
-        [{ "node": "Code: Generate Candidate Sources", "type": "main", "index": 0 }]
+        [{ "node": "Done", "type": "main", "index": 0 }],
+        [{ "node": "Build URLs", "type": "main", "index": 0 }]
       ]
     },
-    "Code: Generate Candidate Sources": {
-      "main": [[{ "node": "HTTP: Fetch Source", "type": "main", "index": 0 }]]
+    "Build URLs": {
+      "main": [[{ "node": "Fetch Page", "type": "main", "index": 0 }]]
     },
-    "HTTP: Fetch Source": {
-      "main": [[{ "node": "HTML: Extract Content", "type": "main", "index": 0 }]]
+    "Fetch Page": {
+      "main": [[{ "node": "Extract Emails", "type": "main", "index": 0 }]]
     },
-    "HTML: Extract Content": {
-      "main": [[{ "node": "Code: Extract Emails Per Source", "type": "main", "index": 0 }]]
+    "Extract Emails": {
+      "main": [[{ "node": "Pick Best Email", "type": "main", "index": 0 }]]
     },
-    "Code: Extract Emails Per Source": {
-      "main": [[{ "node": "Code: Aggregate & Validate", "type": "main", "index": 0 }]]
-    },
-    "Code: Aggregate & Validate": {
-      "main": [[{ "node": "IF: Has Candidates?", "type": "main", "index": 0 }]]
-    },
-    "IF: Has Candidates?": {
-      "main": [
-        [{ "node": "AI Agent: Email Selector", "type": "main", "index": 0 }],
-        [{ "node": "Code: Build Not Found (no candidates)", "type": "main", "index": 0 }]
-      ]
-    },
-    "Google Gemini Chat Model (Free)": {
-      "ai_languageModel": [[{ "node": "AI Agent: Email Selector", "type": "ai_languageModel", "index": 0 }]]
-    },
-    "AI Agent: Email Selector": {
-      "main": [[{ "node": "Code: Parse AI Output", "type": "main", "index": 0 }]]
-    },
-    "Code: Parse AI Output": {
-      "main": [[{ "node": "IF: Confidence >= 40?", "type": "main", "index": 0 }]]
-    },
-    "IF: Confidence >= 40?": {
-      "main": [
-        [{ "node": "Merge: Final Result", "type": "main", "index": 0 }],
-        [{ "node": "Merge: Final Result", "type": "main", "index": 1 }]
-      ]
-    },
-    "Code: Build Not Found (no candidates)": {
-      "main": [[{ "node": "Merge: Final Result", "type": "main", "index": 1 }]]
-    },
-    "Merge: Final Result": {
+    "Pick Best Email": {
       "main": [[{ "node": "Sheets: Append Output", "type": "main", "index": 0 }]]
     },
     "Sheets: Append Output": {
-      "main": [[{ "node": "IF: Was Not Found?", "type": "main", "index": 0 }]]
-    },
-    "IF: Was Not Found?": {
-      "main": [
-        [{ "node": "Sheets: Retry Queue", "type": "main", "index": 0 }],
-        [{ "node": "Code: Log Result", "type": "main", "index": 0 }]
-      ]
-    },
-    "Sheets: Retry Queue": {
-      "main": [[{ "node": "SplitInBatches: Per Company", "type": "main", "index": 0 }]]
-    },
-    "Code: Log Result": {
-      "main": [[{ "node": "SplitInBatches: Per Company", "type": "main", "index": 0 }]]
+      "main": [[{ "node": "Loop: Per Company", "type": "main", "index": 0 }]]
     }
   },
   "settings": {
@@ -494,19 +206,15 @@
     "saveManualExecutions": true,
     "saveDataSuccessExecution": "all",
     "saveDataErrorExecution": "all",
-    "saveExecutionProgress": true,
     "timezone": "UTC"
   },
-  "staticData": null,
   "pinData": {},
   "meta": {
     "templateCredsSetupCompleted": false,
-    "description": "Active Email Intelligence — multi-source OSINT scraper with FREE Google Gemini (gemini-2.0-flash) ranking. Zero paid APIs. Reads companies from Google Sheets, fans out across website pages + social profile guesses + DuckDuckGo OSINT searches, harvests and validates emails, ranks them with an AI agent, writes results plus a retry queue back to Sheets."
+    "description": "Simple n8n email scraper. No AI. For each company in Google Sheets, fetches homepage + /contact, /contact-us, /about, /about-us, /privacy-policy, /imprint. Extracts emails (mailto + regex with [at]/[dot] deobfuscation), dedupes, filters disposable/blocked, scores by business-domain match + page priority + mailto presence + role mailbox, writes the best email back to Sheets."
   },
   "tags": [
-    { "name": "lead-intelligence" },
-    { "name": "email-discovery" },
-    { "name": "osint" },
-    { "name": "claude" }
+    { "name": "email-scraper" },
+    { "name": "no-ai" }
   ]
 }
