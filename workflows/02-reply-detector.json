@@ -1,0 +1,269 @@
+{
+  "name": "02 - Cold Email Reply Detector (5 Gmail accounts)",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveExecutionProgress": false,
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "nodes": [
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            { "name": "sheetId",       "value": "PUT_YOUR_GOOGLE_SHEET_ID_HERE" },
+            { "name": "sheetName",     "value": "Leads" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "20000000-0000-0000-0000-000000000001",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [-1600, 0]
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [{ "mode": "everyMinute" }]
+        },
+        "filters": {
+          "labelIds": ["INBOX"],
+          "q": "in:inbox -from:mailer-daemon -from:postmaster -category:promotions -category:social newer_than:1d"
+        },
+        "options": {
+          "downloadAttachments": false
+        }
+      },
+      "id": "20000000-0000-0000-0000-000000000010",
+      "name": "Gmail Trigger 1",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [-1380, -400],
+      "credentials": {
+        "gmailOAuth2": { "id": "REPLACE_WITH_GMAIL1_CRED_ID", "name": "Gmail Account 1" }
+      }
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [{ "mode": "everyMinute" }]
+        },
+        "filters": {
+          "labelIds": ["INBOX"],
+          "q": "in:inbox -from:mailer-daemon -from:postmaster -category:promotions -category:social newer_than:1d"
+        },
+        "options": {
+          "downloadAttachments": false
+        }
+      },
+      "id": "20000000-0000-0000-0000-000000000011",
+      "name": "Gmail Trigger 2",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [-1380, -200],
+      "credentials": {
+        "gmailOAuth2": { "id": "REPLACE_WITH_GMAIL2_CRED_ID", "name": "Gmail Account 2" }
+      }
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [{ "mode": "everyMinute" }]
+        },
+        "filters": {
+          "labelIds": ["INBOX"],
+          "q": "in:inbox -from:mailer-daemon -from:postmaster -category:promotions -category:social newer_than:1d"
+        },
+        "options": {
+          "downloadAttachments": false
+        }
+      },
+      "id": "20000000-0000-0000-0000-000000000012",
+      "name": "Gmail Trigger 3",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [-1380, 0],
+      "credentials": {
+        "gmailOAuth2": { "id": "REPLACE_WITH_GMAIL3_CRED_ID", "name": "Gmail Account 3" }
+      }
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [{ "mode": "everyMinute" }]
+        },
+        "filters": {
+          "labelIds": ["INBOX"],
+          "q": "in:inbox -from:mailer-daemon -from:postmaster -category:promotions -category:social newer_than:1d"
+        },
+        "options": {
+          "downloadAttachments": false
+        }
+      },
+      "id": "20000000-0000-0000-0000-000000000013",
+      "name": "Gmail Trigger 4",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [-1380, 200],
+      "credentials": {
+        "gmailOAuth2": { "id": "REPLACE_WITH_GMAIL4_CRED_ID", "name": "Gmail Account 4" }
+      }
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [{ "mode": "everyMinute" }]
+        },
+        "filters": {
+          "labelIds": ["INBOX"],
+          "q": "in:inbox -from:mailer-daemon -from:postmaster -category:promotions -category:social newer_than:1d"
+        },
+        "options": {
+          "downloadAttachments": false
+        }
+      },
+      "id": "20000000-0000-0000-0000-000000000014",
+      "name": "Gmail Trigger 5",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [-1380, 400],
+      "credentials": {
+        "gmailOAuth2": { "id": "REPLACE_WITH_GMAIL5_CRED_ID", "name": "Gmail Account 5" }
+      }
+    },
+    {
+      "parameters": {
+        "numberInputs": 5
+      },
+      "id": "20000000-0000-0000-0000-000000000020",
+      "name": "Merge Inboxes",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.1,
+      "position": [-1100, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "// === Extract Sender + Filter ===\n// - Parse \"From\" header into a bare lowercased email address.\n// - Drop mailer-daemon / postmaster / no-reply / our own outbound\n//   accounts (catch self-replies / aliases).\n// - Drop messages we sent (label SENT) - safety net.\n\nconst SELF = new Set([\n  'mailer-daemon@googlemail.com',\n  'mailer-daemon@google.com',\n  'mailer-daemon',\n  'postmaster'\n]);\n\nconst out = [];\nfor (const item of $input.all()) {\n  const msg = item.json || {};\n  // Gmail Trigger output shape varies; cover common fields.\n  const headers = msg.payload?.headers || msg.headers || [];\n  const headerMap = {};\n  for (const h of headers) headerMap[(h.name || '').toLowerCase()] = h.value;\n\n  const fromRaw = (msg.from || headerMap['from'] || '').toString();\n  const m = fromRaw.match(/<([^>]+)>/) || fromRaw.match(/([\\w.+-]+@[\\w.-]+\\.[A-Za-z]{2,})/);\n  const fromEmail = (m ? m[1] : fromRaw).toLowerCase().trim();\n\n  if (!fromEmail) continue;\n  if (SELF.has(fromEmail) || fromEmail.startsWith('mailer-daemon@')) continue;\n  if ((msg.labelIds || []).includes('SENT')) continue;\n\n  out.push({\n    json: {\n      fromEmail,\n      messageId: msg.id || headerMap['message-id'] || '',\n      threadId:  msg.threadId || '',\n      subject:   msg.subject || headerMap['subject'] || '',\n      receivedAt: new Date().toISOString()\n    }\n  });\n}\nreturn out;\n"
+      },
+      "id": "20000000-0000-0000-0000-000000000030",
+      "name": "Extract + Filter Senders",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-880, 0]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $node[\"Config\"].json.sheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "={{ $node[\"Config\"].json.sheetName }}"
+        },
+        "options": {
+          "returnAllMatches": true
+        }
+      },
+      "id": "20000000-0000-0000-0000-000000000040",
+      "name": "Read Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [-660, 0],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GS_CRED_ID",
+          "name": "Google Sheets - Cold Email"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500
+    },
+    {
+      "parameters": {
+        "jsCode": "// === Match Sender Against Sheet ===\n// Look up incoming sender in the sheet by case-insensitive Email match.\n// Emit an update payload for matched rows only.\n// We DO NOT overwrite Email Status if it is 'Failed' (bounce path owns that).\n\nconst senders = $items('Extract + Filter Senders').map(i => i.json);\nconst rows    = $input.all().map(i => i.json);\n\nconst byEmail = new Map();\nfor (const r of rows) {\n  const k = (r['Email'] || '').toLowerCase().trim();\n  if (k) byEmail.set(k, r);\n}\n\nconst now = new Date().toISOString();\nconst out = [];\nconst seenEmails = new Set();\n\nfor (const s of senders) {\n  const k = s.fromEmail;\n  if (seenEmails.has(k)) continue; // collapse duplicates within this batch\n  seenEmails.add(k);\n  const row = byEmail.get(k);\n  if (!row) continue;\n  if ((row['Reply Status'] || '') === 'Replied') continue; // already marked\n\n  const update = {\n    'Email': row['Email'],\n    'Reply Status': 'Replied',\n    'Last Activity': now\n  };\n  // Keep existing Email Status unless blank.\n  if (!(row['Email Status'] || '').trim()) {\n    update['Email Status'] = 'Sent';\n  }\n  out.push({ json: update });\n}\nreturn out;\n"
+      },
+      "id": "20000000-0000-0000-0000-000000000050",
+      "name": "Match Lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-440, 0]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $node[\"Config\"].json.sheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "={{ $node[\"Config\"].json.sheetName }}"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": ["Email"],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "20000000-0000-0000-0000-000000000060",
+      "name": "Mark Reply in Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [-220, 0],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GS_CRED_ID",
+          "name": "Google Sheets - Cold Email"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500,
+      "continueOnFail": true
+    }
+  ],
+  "connections": {
+    "Config": {
+      "main": [[]]
+    },
+    "Gmail Trigger 1": {
+      "main": [[{ "node": "Merge Inboxes", "type": "main", "index": 0 }]]
+    },
+    "Gmail Trigger 2": {
+      "main": [[{ "node": "Merge Inboxes", "type": "main", "index": 1 }]]
+    },
+    "Gmail Trigger 3": {
+      "main": [[{ "node": "Merge Inboxes", "type": "main", "index": 2 }]]
+    },
+    "Gmail Trigger 4": {
+      "main": [[{ "node": "Merge Inboxes", "type": "main", "index": 3 }]]
+    },
+    "Gmail Trigger 5": {
+      "main": [[{ "node": "Merge Inboxes", "type": "main", "index": 4 }]]
+    },
+    "Merge Inboxes": {
+      "main": [[{ "node": "Extract + Filter Senders", "type": "main", "index": 0 }]]
+    },
+    "Extract + Filter Senders": {
+      "main": [[{ "node": "Read Sheet", "type": "main", "index": 0 }]]
+    },
+    "Read Sheet": {
+      "main": [[{ "node": "Match Lead", "type": "main", "index": 0 }]]
+    },
+    "Match Lead": {
+      "main": [[{ "node": "Mark Reply in Sheet", "type": "main", "index": 0 }]]
+    }
+  }
+}

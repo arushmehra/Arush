@@ -1,0 +1,345 @@
+{
+  "name": "03 - Cold Email Bounce Detector (mailer-daemon parser)",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveExecutionProgress": false,
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "nodes": [
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            { "name": "sheetId",   "value": "PUT_YOUR_GOOGLE_SHEET_ID_HERE" },
+            { "name": "sheetName", "value": "Leads" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "30000000-0000-0000-0000-000000000001",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [-1600, 0]
+    },
+    {
+      "parameters": {
+        "pollTimes": { "item": [{ "mode": "everyMinute" }] },
+        "filters": {
+          "labelIds": ["INBOX"],
+          "q": "(from:mailer-daemon OR from:postmaster OR subject:\"Delivery Status Notification\" OR subject:\"Address not found\" OR subject:\"Mail Delivery Subsystem\") newer_than:1d"
+        },
+        "options": { "downloadAttachments": false }
+      },
+      "id": "30000000-0000-0000-0000-000000000010",
+      "name": "Bounce Trigger 1",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [-1380, -400],
+      "credentials": {
+        "gmailOAuth2": { "id": "REPLACE_WITH_GMAIL1_CRED_ID", "name": "Gmail Account 1" }
+      }
+    },
+    {
+      "parameters": {
+        "pollTimes": { "item": [{ "mode": "everyMinute" }] },
+        "filters": {
+          "labelIds": ["INBOX"],
+          "q": "(from:mailer-daemon OR from:postmaster OR subject:\"Delivery Status Notification\" OR subject:\"Address not found\" OR subject:\"Mail Delivery Subsystem\") newer_than:1d"
+        },
+        "options": { "downloadAttachments": false }
+      },
+      "id": "30000000-0000-0000-0000-000000000011",
+      "name": "Bounce Trigger 2",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [-1380, -200],
+      "credentials": {
+        "gmailOAuth2": { "id": "REPLACE_WITH_GMAIL2_CRED_ID", "name": "Gmail Account 2" }
+      }
+    },
+    {
+      "parameters": {
+        "pollTimes": { "item": [{ "mode": "everyMinute" }] },
+        "filters": {
+          "labelIds": ["INBOX"],
+          "q": "(from:mailer-daemon OR from:postmaster OR subject:\"Delivery Status Notification\" OR subject:\"Address not found\" OR subject:\"Mail Delivery Subsystem\") newer_than:1d"
+        },
+        "options": { "downloadAttachments": false }
+      },
+      "id": "30000000-0000-0000-0000-000000000012",
+      "name": "Bounce Trigger 3",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [-1380, 0],
+      "credentials": {
+        "gmailOAuth2": { "id": "REPLACE_WITH_GMAIL3_CRED_ID", "name": "Gmail Account 3" }
+      }
+    },
+    {
+      "parameters": {
+        "pollTimes": { "item": [{ "mode": "everyMinute" }] },
+        "filters": {
+          "labelIds": ["INBOX"],
+          "q": "(from:mailer-daemon OR from:postmaster OR subject:\"Delivery Status Notification\" OR subject:\"Address not found\" OR subject:\"Mail Delivery Subsystem\") newer_than:1d"
+        },
+        "options": { "downloadAttachments": false }
+      },
+      "id": "30000000-0000-0000-0000-000000000013",
+      "name": "Bounce Trigger 4",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [-1380, 200],
+      "credentials": {
+        "gmailOAuth2": { "id": "REPLACE_WITH_GMAIL4_CRED_ID", "name": "Gmail Account 4" }
+      }
+    },
+    {
+      "parameters": {
+        "pollTimes": { "item": [{ "mode": "everyMinute" }] },
+        "filters": {
+          "labelIds": ["INBOX"],
+          "q": "(from:mailer-daemon OR from:postmaster OR subject:\"Delivery Status Notification\" OR subject:\"Address not found\" OR subject:\"Mail Delivery Subsystem\") newer_than:1d"
+        },
+        "options": { "downloadAttachments": false }
+      },
+      "id": "30000000-0000-0000-0000-000000000014",
+      "name": "Bounce Trigger 5",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [-1380, 400],
+      "credentials": {
+        "gmailOAuth2": { "id": "REPLACE_WITH_GMAIL5_CRED_ID", "name": "Gmail Account 5" }
+      }
+    },
+    {
+      "parameters": { "numberInputs": 5 },
+      "id": "30000000-0000-0000-0000-000000000020",
+      "name": "Merge Bounces",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.1,
+      "position": [-1100, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "// === Parse Bounce ===\n// Extract:\n//   - originalRecipient  (the address that bounced)\n//   - statusCode         (5.x.x permanent / 4.x.x transient)\n//   - bounceType         ('hard' | 'soft')\n//   - diagnostic         (short reason for the Notes column)\n// Drops items we cannot parse.\n\nconst HARD_PHRASES = [\n  /address not found/i,\n  /no such user/i,\n  /user unknown/i,\n  /mailbox unavailable/i,\n  /does not exist/i,\n  /recipient address rejected/i,\n  /couldn'?t be delivered/i,\n  /invalid recipient/i,\n  /domain not found/i,\n  /no mx record/i,\n  /relay access denied/i\n];\n\nfunction firstMatch(s, re) { const m = s.match(re); return m ? m[1] || m[0] : null; }\n\nconst out = [];\nfor (const item of $input.all()) {\n  const msg = item.json || {};\n  const headers = msg.payload?.headers || msg.headers || [];\n  const headerMap = {};\n  for (const h of headers) headerMap[(h.name || '').toLowerCase()] = h.value;\n\n  const subject = (msg.subject || headerMap['subject'] || '').toString();\n  const fromRaw = (msg.from    || headerMap['from']    || '').toString();\n  const fromLow = fromRaw.toLowerCase();\n  const isDaemon = /mailer-daemon|postmaster|mail delivery/i.test(fromLow + ' ' + subject);\n  if (!isDaemon) continue;\n\n  const body =\n    (msg.text || '') + '\\n' +\n    (msg.snippet || '') + '\\n' +\n    (msg.html || '');\n\n  // 1) Final-Recipient header line is the gold standard\n  let recipient = firstMatch(body, /final-recipient:\\s*rfc822;\\s*([^\\s>]+)/i)\n               || firstMatch(body, /to:\\s*<?([\\w.+-]+@[\\w.-]+\\.[A-Za-z]{2,})>?/i)\n               || firstMatch(body, /(?:original recipient|recipient)[^a-z0-9]*([\\w.+-]+@[\\w.-]+\\.[A-Za-z]{2,})/i);\n\n  // 2) Status code (5.x.x or 4.x.x)\n  const statusCode = firstMatch(body, /status:\\s*(\\d\\.\\d+\\.\\d+)/i) || '';\n  const diag       = firstMatch(body, /diagnostic-code:\\s*[a-z]+;\\s*(.{0,160})/i) || '';\n\n  // 3) Classify\n  let bounceType = 'soft';\n  if (statusCode.startsWith('5')) bounceType = 'hard';\n  else if (HARD_PHRASES.some(re => re.test(body) || re.test(subject))) bounceType = 'hard';\n  else if (statusCode.startsWith('4')) bounceType = 'soft';\n\n  if (!recipient) continue;\n  recipient = recipient.toLowerCase().trim();\n\n  out.push({\n    json: {\n      recipient,\n      statusCode,\n      bounceType,\n      diagnostic: (diag || subject || '').toString().slice(0, 140),\n      receivedAt: new Date().toISOString()\n    }\n  });\n}\nreturn out;\n"
+      },
+      "id": "30000000-0000-0000-0000-000000000030",
+      "name": "Parse Bounce",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-880, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": false, "leftValue": "", "typeValidation": "loose" },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.bounceType }}",
+              "rightValue": "hard",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "30000000-0000-0000-0000-000000000035",
+      "name": "IF hard bounce",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [-660, 0]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $node[\"Config\"].json.sheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "={{ $node[\"Config\"].json.sheetName }}"
+        },
+        "options": { "returnAllMatches": true }
+      },
+      "id": "30000000-0000-0000-0000-000000000040",
+      "name": "Read Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [-440, -160],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GS_CRED_ID",
+          "name": "Google Sheets - Cold Email"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500
+    },
+    {
+      "parameters": {
+        "jsCode": "// === Match Hard Bounces Against Sheet ===\nconst bounces = $items('Parse Bounce').map(i => i.json).filter(b => b.bounceType === 'hard');\nconst rows    = $input.all().map(i => i.json);\nconst byEmail = new Map();\nfor (const r of rows) {\n  const k = (r['Email'] || '').toLowerCase().trim();\n  if (k) byEmail.set(k, r);\n}\nconst now = new Date().toISOString();\nconst out = [];\nconst seen = new Set();\nfor (const b of bounces) {\n  if (seen.has(b.recipient)) continue;\n  seen.add(b.recipient);\n  const row = byEmail.get(b.recipient);\n  if (!row) continue;\n  if ((row['Bounce Status'] || '') === 'Bounced') continue;\n\n  const existingNotes = (row['Notes'] || '').toString();\n  const noteLine = `BOUNCE[${b.statusCode || 'hard'}]: ${b.diagnostic}`.trim();\n  const newNotes = existingNotes ? `${existingNotes} | ${noteLine}` : noteLine;\n\n  out.push({\n    json: {\n      'Email': row['Email'],\n      'Bounce Status': 'Bounced',\n      'Email Status':  'Failed',\n      'Last Activity': now,\n      'Notes': newNotes\n    }\n  });\n}\nreturn out;\n"
+      },
+      "id": "30000000-0000-0000-0000-000000000050",
+      "name": "Match Hard Bounce",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-220, -160]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $node[\"Config\"].json.sheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "={{ $node[\"Config\"].json.sheetName }}"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": ["Email"],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "30000000-0000-0000-0000-000000000060",
+      "name": "Mark Bounce in Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [0, -160],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GS_CRED_ID",
+          "name": "Google Sheets - Cold Email"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500,
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $node[\"Config\"].json.sheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "={{ $node[\"Config\"].json.sheetName }}"
+        },
+        "options": { "returnAllMatches": true }
+      },
+      "id": "30000000-0000-0000-0000-000000000045",
+      "name": "Read Sheet (Soft)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [-440, 200],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GS_CRED_ID",
+          "name": "Google Sheets - Cold Email"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500
+    },
+    {
+      "parameters": {
+        "jsCode": "// === Log Soft Bounces ===\n// Soft bounces are temporary; we log to Notes only and let the\n// sequence continue (could fix itself).\nconst soft = $items('Parse Bounce').map(i => i.json).filter(b => b.bounceType !== 'hard');\nconst rows = $input.all().map(i => i.json);\nconst byEmail = new Map();\nfor (const r of rows) {\n  const k = (r['Email'] || '').toLowerCase().trim();\n  if (k) byEmail.set(k, r);\n}\nconst now = new Date().toISOString();\nconst out = [];\nconst seen = new Set();\nfor (const b of soft) {\n  if (seen.has(b.recipient)) continue;\n  seen.add(b.recipient);\n  const row = byEmail.get(b.recipient);\n  if (!row) continue;\n  const existingNotes = (row['Notes'] || '').toString();\n  const noteLine = `SOFT-BOUNCE[${b.statusCode || '4.x.x'}]: ${b.diagnostic}`.trim();\n  const newNotes = existingNotes ? `${existingNotes} | ${noteLine}` : noteLine;\n  out.push({\n    json: {\n      'Email': row['Email'],\n      'Last Activity': now,\n      'Notes': newNotes\n    }\n  });\n}\nreturn out;\n"
+      },
+      "id": "30000000-0000-0000-0000-000000000070",
+      "name": "Log Soft Bounce",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-220, 200]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $node[\"Config\"].json.sheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "={{ $node[\"Config\"].json.sheetName }}"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": ["Email"],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "30000000-0000-0000-0000-000000000080",
+      "name": "Append Soft Bounce Note",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [0, 200],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GS_CRED_ID",
+          "name": "Google Sheets - Cold Email"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500,
+      "continueOnFail": true
+    }
+  ],
+  "connections": {
+    "Config": {
+      "main": [[]]
+    },
+    "Bounce Trigger 1": { "main": [[{ "node": "Merge Bounces", "type": "main", "index": 0 }]] },
+    "Bounce Trigger 2": { "main": [[{ "node": "Merge Bounces", "type": "main", "index": 1 }]] },
+    "Bounce Trigger 3": { "main": [[{ "node": "Merge Bounces", "type": "main", "index": 2 }]] },
+    "Bounce Trigger 4": { "main": [[{ "node": "Merge Bounces", "type": "main", "index": 3 }]] },
+    "Bounce Trigger 5": { "main": [[{ "node": "Merge Bounces", "type": "main", "index": 4 }]] },
+    "Merge Bounces": {
+      "main": [[{ "node": "Parse Bounce", "type": "main", "index": 0 }]]
+    },
+    "Parse Bounce": {
+      "main": [[{ "node": "IF hard bounce", "type": "main", "index": 0 }]]
+    },
+    "IF hard bounce": {
+      "main": [
+        [{ "node": "Read Sheet", "type": "main", "index": 0 }],
+        [{ "node": "Read Sheet (Soft)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Read Sheet": {
+      "main": [[{ "node": "Match Hard Bounce", "type": "main", "index": 0 }]]
+    },
+    "Read Sheet (Soft)": {
+      "main": [[{ "node": "Log Soft Bounce", "type": "main", "index": 0 }]]
+    },
+    "Match Hard Bounce": {
+      "main": [[{ "node": "Mark Bounce in Sheet", "type": "main", "index": 0 }]]
+    },
+    "Log Soft Bounce": {
+      "main": [[{ "node": "Append Soft Bounce Note", "type": "main", "index": 0 }]]
+    }
+  }
+}
