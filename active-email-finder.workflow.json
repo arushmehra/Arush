@@ -1,0 +1,220 @@
+{
+  "name": "Email Scraper — Simple (No AI)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "11111111-1111-1111-1111-111111111111",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [-1200, 0],
+      "notes": "Click Execute to run."
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Input",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "id": "22222222-2222-2222-2222-222222222222",
+      "name": "Sheets: Read Companies",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [-1000, 0],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_GSHEETS_CRED_ID",
+          "name": "Google Sheets account"
+        }
+      },
+      "notes": "Input tab columns: 'Company Name', 'Website URL'."
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "33333333-3333-3333-3333-333333333333",
+      "name": "Loop: Per Company",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [-800, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build candidate URLs for one company: homepage + common pages.\nconst out = [];\nfor (const item of $input.all()) {\n  const company = String(item.json['Company Name'] || '').trim();\n  let site = String(item.json['Website URL'] || '').trim();\n  if (!company || !site) continue;\n  if (!/^https?:\\/\\//i.test(site)) site = 'https://' + site;\n  let host = '';\n  try { host = new URL(site).hostname.replace(/^www\\./i, ''); } catch (e) { continue; }\n\n  const paths = ['', '/contact', '/contact-us', '/about', '/about-us', '/privacy-policy', '/imprint'];\n  const classify = (p) => {\n    p = p.toLowerCase();\n    if (!p || p === '/') return 'homepage';\n    if (p.includes('contact')) return 'contact';\n    if (p.includes('about')) return 'about';\n    if (p.includes('privacy')) return 'privacy';\n    if (p.includes('imprint') || p.includes('legal')) return 'imprint';\n    return 'website';\n  };\n  for (const p of paths) {\n    let url = '';\n    try { url = new URL(p, site).toString(); } catch (e) { continue; }\n    out.push({ json: { company, website: site, host, url, sourceType: classify(p) } });\n  }\n}\nreturn out;\n"
+      },
+      "id": "44444444-4444-4444-4444-444444444444",
+      "name": "Build URLs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-600, 0],
+      "notes": "For each company: homepage + /contact, /contact-us, /about, /about-us, /privacy-policy, /imprint."
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "options": {
+          "timeout": 12000,
+          "redirect": { "redirect": { "followRedirects": true, "maxRedirects": 5 } },
+          "response": { "response": { "neverError": true, "responseFormat": "text" } },
+          "batching": { "batch": { "batchSize": 4, "batchInterval": 1000 } }
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36" },
+            { "name": "Accept", "value": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8" },
+            { "name": "Accept-Language", "value": "en-US,en;q=0.9" }
+          ]
+        }
+      },
+      "id": "55555555-5555-5555-5555-555555555555",
+      "name": "Fetch Page",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [-400, 0],
+      "continueOnFail": true,
+      "alwaysOutputData": true,
+      "notes": "Browser UA, 12s timeout, throttled, errors do not stop the flow."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract emails from each page (mailto: + regex with deobfuscation).\nconst items = [];\nfor (const it of $input.all()) {\n  const j = it.json;\n  const html = String(j.data || j.body || '');\n\n  // Decode common obfuscations: [at], (at), [dot], (dot)\n  const decoded = html\n    .replace(/\\s*\\[\\s*at\\s*\\]\\s*/gi, '@')\n    .replace(/\\s*\\(\\s*at\\s*\\)\\s*/gi, '@')\n    .replace(/\\s*\\[\\s*dot\\s*\\]\\s*/gi, '.')\n    .replace(/\\s*\\(\\s*dot\\s*\\)\\s*/gi, '.');\n\n  const found = new Set();\n  const mailtoSet = new Set();\n\n  // mailto links\n  const mailtoRe = /mailto:([^\"'>\\s?]+)/gi;\n  let m;\n  while ((m = mailtoRe.exec(html)) !== null) {\n    const e = m[1].trim().toLowerCase();\n    if (e) { mailtoSet.add(e); found.add(e); }\n  }\n  // plain emails\n  const emailRe = /[A-Z0-9._%+\\-]+@[A-Z0-9.\\-]+\\.[A-Z]{2,}/gi;\n  while ((m = emailRe.exec(decoded)) !== null) {\n    found.add(m[0].trim().toLowerCase());\n  }\n\n  const emails = Array.from(found).map(e => ({ email: e, fromMailto: mailtoSet.has(e) }));\n  items.push({ json: { company: j.company, website: j.website, host: j.host, url: j.url, sourceType: j.sourceType, emails } });\n}\nreturn items;\n"
+      },
+      "id": "66666666-6666-6666-6666-666666666666",
+      "name": "Extract Emails",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-200, 0],
+      "notes": "Pulls mailto: hrefs and runs an email regex over the page (after decoding [at]/(at)/[dot]/(dot))."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Aggregate all sources for ONE company, dedupe, score, pick the best email.\nconst all = $input.all();\nif (!all.length) return [];\n\nconst company = all[0].json.company;\nconst website = all[0].json.website;\nconst host = String(all[0].json.host || '').toLowerCase();\n\nconst DISPOSABLE = new Set(['mailinator.com','guerrillamail.com','tempmail.com','10minutemail.com','yopmail.com','throwaway.email','trashmail.com','sharklasers.com','getnada.com','maildrop.cc','dispostable.com','tempr.email','fakeinbox.com']);\nconst GENERIC = new Set(['gmail.com','yahoo.com','hotmail.com','outlook.com','aol.com','icloud.com','protonmail.com','proton.me','live.com','msn.com','gmx.com','mail.com','zoho.com','yandex.com']);\nconst BLOCKED_DOMAINS = ['example.com','test.com','sentry.io','wixpress.com','wordpress.com','squarespace.com','schema.org','w3.org','duckduckgo.com'];\nconst BLOCKED_LOCAL = /^(noreply|no-reply|donotreply|do-not-reply|mailer-daemon|postmaster|wordpress|user|name|email|test|example|abuse)$/i;\n\nconst pool = new Map();\nfor (const it of all) {\n  const j = it.json;\n  for (const rec of (j.emails || [])) {\n    let email = String(rec.email || '').trim().toLowerCase().replace(/[\\.,;:!?\\)\\]\\}>]+$/, '');\n    if (!/^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$/.test(email)) continue;\n    if (/\\.(png|jpg|jpeg|gif|webp|svg|css|js|ico|woff2?)$/i.test(email)) continue;\n    const [local, domain] = email.split('@');\n    if (!domain) continue;\n    if (DISPOSABLE.has(domain)) continue;\n    if (BLOCKED_DOMAINS.some(b => domain === b || domain.endsWith('.' + b))) continue;\n    if (BLOCKED_LOCAL.test(local) && domain !== host) continue;\n\n    const isBiz = domain === host || domain.endsWith('.' + host) || host.endsWith('.' + domain);\n    if (!pool.has(email)) {\n      pool.set(email, { email, domain, isBusinessDomain: isBiz, isGeneric: GENERIC.has(domain), sources: [] });\n    }\n    pool.get(email).sources.push({ type: j.sourceType, url: j.url, fromMailto: !!rec.fromMailto });\n  }\n}\n\nconst ROLE_BONUS = ['contact','hello','info','sales','support','office','enquiries','enquiry','team'];\nconst scored = Array.from(pool.values()).map(c => {\n  const types = new Set(c.sources.map(s => s.type));\n  let s = 0;\n  if (c.isBusinessDomain) s += 35;\n  if (!c.isGeneric) s += 8;\n  if (types.has('contact')) s += 15;\n  if (types.has('imprint')) s += 12;\n  if (types.has('about')) s += 6;\n  if (types.has('homepage')) s += 4;\n  if (types.has('privacy')) s += 2;\n  s += Math.min(types.size * 4, 12); // multi-page corroboration\n  if (c.sources.some(x => x.fromMailto)) s += 8;\n  const local = c.email.split('@')[0];\n  if (ROLE_BONUS.includes(local) && c.isBusinessDomain) s += 6;\n  if (BLOCKED_LOCAL.test(local)) s -= 20;\n  c.score = Math.max(0, Math.min(100, s));\n  c.sourceTypes = Array.from(types);\n  return c;\n});\n\nscored.sort((a, b) => b.score - a.score);\n\nlet email = 'Not Found';\nlet source = 'none';\nlet sourceUrl = null;\nlet confidence = 0;\nlet reason = 'No emails found on homepage, contact, about, privacy, or imprint pages.';\nlet runnerUp = null;\n\nif (scored.length) {\n  const best = scored[0];\n  email = best.email;\n  // Prefer the highest-priority source URL where this email appeared.\n  const order = ['contact','imprint','about','homepage','privacy','website'];\n  best.sources.sort((a,b) => order.indexOf(a.type) - order.indexOf(b.type));\n  source = best.sources[0].type;\n  sourceUrl = best.sources[0].url;\n  confidence = best.score;\n  const bits = [];\n  if (best.isBusinessDomain) bits.push('business-domain match'); else if (best.isGeneric) bits.push('generic provider');\n  if (best.sources.some(x => x.fromMailto)) bits.push('mailto link');\n  bits.push(`found on ${best.sourceTypes.join(', ')}`);\n  reason = bits.join('; ');\n  if (scored[1]) runnerUp = scored[1].email + ' (' + scored[1].score + ')';\n}\n\nreturn [{ json: { company, website, email, source, sourceUrl, confidence: confidence + '%', reason, runnerUp, candidatesConsidered: scored.length, runAt: new Date().toISOString() } }];\n"
+      },
+      "id": "77777777-7777-7777-7777-777777777777",
+      "name": "Pick Best Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [0, 0],
+      "notes": "Deterministic scoring: business-domain match (+35), contact page (+15), imprint (+12), about (+6), mailto link (+8), multi-page corroboration, role-mailbox bonus on business domain. Picks the top-scored email; otherwise 'Not Found'."
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Output",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Name": "={{ $json.company }}",
+            "Website": "={{ $json.website }}",
+            "Email": "={{ $json.email }}",
+            "Source": "={{ $json.source }}",
+            "Source URL": "={{ $json.sourceUrl }}",
+            "Confidence": "={{ $json.confidence }}",
+            "Reason": "={{ $json.reason }}",
+            "Runner-Up": "={{ $json.runnerUp }}",
+            "Run At": "={{ $json.runAt }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            { "id": "Name", "displayName": "Name", "type": "string" },
+            { "id": "Website", "displayName": "Website", "type": "string" },
+            { "id": "Email", "displayName": "Email", "type": "string" },
+            { "id": "Source", "displayName": "Source", "type": "string" },
+            { "id": "Source URL", "displayName": "Source URL", "type": "string" },
+            { "id": "Confidence", "displayName": "Confidence", "type": "string" },
+            { "id": "Reason", "displayName": "Reason", "type": "string" },
+            { "id": "Runner-Up", "displayName": "Runner-Up", "type": "string" },
+            { "id": "Run At", "displayName": "Run At", "type": "string" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "88888888-8888-8888-8888-888888888888",
+      "name": "Sheets: Append Output",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [200, 0],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_GSHEETS_CRED_ID",
+          "name": "Google Sheets account"
+        }
+      },
+      "notes": "Output tab columns: Name | Website | Email | Source | Source URL | Confidence | Reason | Runner-Up | Run At"
+    },
+    {
+      "parameters": {},
+      "id": "99999999-9999-9999-9999-999999999999",
+      "name": "Done",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [-600, 200]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [[{ "node": "Sheets: Read Companies", "type": "main", "index": 0 }]]
+    },
+    "Sheets: Read Companies": {
+      "main": [[{ "node": "Loop: Per Company", "type": "main", "index": 0 }]]
+    },
+    "Loop: Per Company": {
+      "main": [
+        [{ "node": "Done", "type": "main", "index": 0 }],
+        [{ "node": "Build URLs", "type": "main", "index": 0 }]
+      ]
+    },
+    "Build URLs": {
+      "main": [[{ "node": "Fetch Page", "type": "main", "index": 0 }]]
+    },
+    "Fetch Page": {
+      "main": [[{ "node": "Extract Emails", "type": "main", "index": 0 }]]
+    },
+    "Extract Emails": {
+      "main": [[{ "node": "Pick Best Email", "type": "main", "index": 0 }]]
+    },
+    "Pick Best Email": {
+      "main": [[{ "node": "Sheets: Append Output", "type": "main", "index": 0 }]]
+    },
+    "Sheets: Append Output": {
+      "main": [[{ "node": "Loop: Per Company", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all",
+    "timezone": "UTC"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "description": "Simple n8n email scraper. No AI. For each company in Google Sheets, fetches homepage + /contact, /contact-us, /about, /about-us, /privacy-policy, /imprint. Extracts emails (mailto + regex with [at]/[dot] deobfuscation), dedupes, filters disposable/blocked, scores by business-domain match + page priority + mailto presence + role mailbox, writes the best email back to Sheets."
+  },
+  "tags": [
+    { "name": "email-scraper" },
+    { "name": "no-ai" }
+  ]
+}
